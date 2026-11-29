@@ -1,0 +1,71 @@
+From: NZ:P Activity <noreply@example.invalid>
+Subject: [PATCH] Menu: give a co-op client the pause menu
+
+Escape opened the pause menu only when this machine runs the server
+(sv.active). A client of a remote server got the main menu instead,
+which has no way back into the game that is still running. Use the
+client's own state: connected to a server, with cl.maxclients in place
+of svs.maxclients.
+
+The pause menu's RESTART LEVEL calls SV_RestartServer, which does
+nothing without a local server, so a client sees it greyed out. END
+GAME then has button index 2, so it gets its own callback that still
+selects the quit confirmation.
+---
+diff --git a/source/menu/menu.c b/source/menu/menu.c
+index c0a729f..fe551ec 100644
+--- a/source/menu/menu.c
++++ b/source/menu/menu.c
+@@ -317,7 +317,7 @@ void Menu_ToggleMenu_f (void)
+ 	}
+ 	if (key_dest == key_console) {
+ 		Con_ToggleConsole_f ();
+-	} else if (sv.active && (svs.maxclients > 1 || key_dest == key_game)) {
++	} else if ((sv.active || cls.state == ca_connected) && (cl.maxclients > 1 || key_dest == key_game)) {
+ 		Menu_Pause_Set();
+ 	} else {
+ 		Menu_Main_Set ();
+diff --git a/source/menu/menu_pause.c b/source/menu/menu_pause.c
+index 5ea1d60..a63cfe8 100644
+--- a/source/menu/menu_pause.c
++++ b/source/menu/menu_pause.c
+@@ -66,6 +66,13 @@ void Menu_Pause_Yes(void)
+     Menu_Pause_EnterSubMenu();
+ }
+ 
++// END GAME's button when the restart button is greyed out: its button index is 2 then, not 3
++void Menu_Pause_EnterEndGame(void)
++{
++	Menu_Pause_EnterSubMenu();
++	menu_paus_submenu = 3;
++}
++
+ void Menu_Pause_No (void)
+ {
+     Menu_Pause_Set();
+@@ -107,12 +114,19 @@ void Menu_Pause_Draw (void)
+ 	if (menu_paus_submenu == 0) {
+ 		// Resume
+ 		Menu_DrawButton (1, 0, "RESUME CARNAGE", "Return to Game.", Menu_Resume);
+-		// Restart
+-		Menu_DrawButton (2, 1, "RESTART LEVEL", "Tough luck? Give things another go.", Menu_Pause_EnterSubMenu);
+-		// Options
+-		Menu_DrawButton (3, 2, "OPTIONS", "Tweak Game related Options.", Menu_Configuration);
+-		// End game
+-		Menu_DrawButton (4, 3, "END GAME", "Return to Main Menu.", Menu_Pause_EnterSubMenu);
++		if (sv.active) {
++			// Restart
++			Menu_DrawButton (2, 1, "RESTART LEVEL", "Tough luck? Give things another go.", Menu_Pause_EnterSubMenu);
++			// Options
++			Menu_DrawButton (3, 2, "OPTIONS", "Tweak Game related Options.", Menu_Configuration);
++			// End game
++			Menu_DrawButton (4, 3, "END GAME", "Return to Main Menu.", Menu_Pause_EnterSubMenu);
++		} else {
++			// Only the server can restart the level
++			Menu_DrawGreyButton (2, "RESTART LEVEL");
++			Menu_DrawButton (3, 1, "OPTIONS", "Tweak Game related Options.", Menu_Configuration);
++			Menu_DrawButton (4, 2, "END GAME", "Leave the game and return to Main Menu.", Menu_Pause_EnterEndGame);
++		}
+ 	} else {
+ 		Menu_DrawGreyButton (1,"RESUME CARNAGE");
+ 		Menu_DrawGreyButton (2, "RESTART LEVEL");

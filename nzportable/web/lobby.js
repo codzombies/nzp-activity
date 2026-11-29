@@ -116,7 +116,7 @@ async function play({ build, data, version, args, net, label }) {
   hub?.status(label, { mode: net ? "coop" : "solo" });
   hub?.busy(true);
   try {
-    await startEngine({
+    const engine = await startEngine({
       build,
       data,
       version,
@@ -138,11 +138,30 @@ async function play({ build, data, version, args, net, label }) {
     });
     $("loading").hidden = true;
     canvas.focus();
+    if (net) watchCoopExit(engine, net);
   } catch (e) {
     console.error(e);
     if (net) net.disconnect();
     showEnded("The game couldn't start", e.message);
   }
+}
+
+// The pause menu's END GAME disconnects inside the engine, which then shows its own main menu: a co-op player has
+// left the game, so reload the page, back to the lobby (engine.js saves the player's settings on pagehide). The
+// engine's quit command can't do this: it only works from the console. A reconnect, such as the restart after a
+// game over, keeps the client connected, so only a real disconnect counts
+function watchCoopExit(engine, net) {
+  let joined = false;
+  const timer = setInterval(() => {
+    if (!playing) clearInterval(timer);
+    else if (engine.connected()) joined = true;
+    else if (joined) {
+      clearInterval(timer);
+      playing = false;
+      net.disconnect();
+      location.reload();
+    }
+  }, 1000);
 }
 
 function soloArgs() {
@@ -172,7 +191,9 @@ async function joinCoop(target) {
   let net;
   try {
     net = await NetBridge.open(urls.socket, urls.handshake, ticket.ticket, (code) => {
-      if (playing) showEnded("Disconnected from the co-op game", code === 1000 ? "" : "The game ended, or the connection dropped.");
+      if (!playing) return;
+      playing = false;
+      showEnded("Disconnected from the co-op game", code === 1000 ? "" : "The game ended, or the connection dropped.");
     });
   } catch (e) {
     showError(e.message);

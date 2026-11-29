@@ -113,9 +113,12 @@ New upstream source files come along without changes here.
 - **`0001-keepalive-message-buffer.patch`**: `CL_KeepaliveMessage` copies the network message into an 8192-byte buffer, but messages can be 16384 bytes. NZ:P's server info is bigger than 8192 bytes, so connecting to any remote server overflowed the stack.
 - **`0002-network-player-fields.patch`**: the client read its own player's fields from the server's memory through `sv_player`: speed, aim-down-sights and muzzle-flash offsets, the weapon name, the use prompt and the enemy in the crosshair. It also timed HUD effects with `sv.time`. Both exist only when the client hosts the game, so a remote client crashed or glitched. The patch sends those fields in `svc_clientdata`, and times HUD effects with `cl.time`. It follows upstream's own unfinished `sbeed_network_rebase` branch where the two overlap: the same `cl` field names and `SU_` bits. Aim snap still needs the server's zombies, so it only works when the client hosts the game.
 
+- **`0003-coop-client-pause-menu.patch`**: Escape opened the pause menu only on the machine that runs the server. A co-op client got the main menu instead, with no way back into the game, so it couldn't change settings during a game. The patch opens the pause menu whenever the client is connected, and greys out RESTART LEVEL there, since only the server can restart.
+
 Two other upstream issues are handled outside the engine:
 
 - Connecting from the main menu (`connect`, unlike `map`) leaves the menu up while the client loads the map. The menu then draws with textures that were just reset, and the engine stops. The browser joins with `nzp_join`, which closes the menu first.
+- The pause menu's END GAME disconnects, which leaves a co-op player in the engine's own main menu. The page notices the disconnect and goes back to the lobby.
 - A dedicated server keeps a player whose game vanished for `net_messagetimeout` seconds, 300 by default, holding one of its 4 slots. Co-op servers start with 20.
 
 ### Licence
