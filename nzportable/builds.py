@@ -8,7 +8,7 @@ Installs NZ:P releases: the browser engine, the game data and the co-op server, 
         "upstream": {"vril-engine": "<commit>", "quakec": "<release id>", "assets": "<release id>"},
         "client": [{"name": "nzportable.mjs", "sha256": "...", "size": 123}, {"name": "nzportable.wasm", ...}],
         "server": {"name": "nzp-server-linux-x86_64.tar.gz", "sha256": "...", "size": 123},
-        "data": {"name": "nzp-data-<hash>.tar.gz", "sha256": "...", "size": 123, "tar_size": 123,
+        "data": {"name": "nzp-data-<hash>.tar.gz", "sha256": "...", "size": 123, "tar_size": 123, "tar_sha256": "...",
                  "maps": [{"name": "ndu", "title": "Nacht der Untoten", "author": "..."}]}
     }
 
@@ -75,8 +75,16 @@ class Release:
         return self.manifest["data"]
 
     @property
+    def content_hash(self) -> str:
+        """
+        The hash of the data itself (the tar inside the .gz), which stays the same when only the gzip around it differs.
+        Releases from before it was in the manifest use the .gz file's
+        """
+        return self.data.get("tar_sha256") or self.data["sha256"]
+
+    @property
     def data_key(self) -> str:
-        return self.data["sha256"][:16]
+        return self.content_hash[:16]
 
     @property
     def maps(self) -> list[dict]:
@@ -89,7 +97,8 @@ class Release:
             "build": f"builds/{self.version}/",
             "data": {
                 "url": f"data/{self.data['name']}",
-                "sha256": self.data["sha256"],
+                # The key the page keeps the data under in the browser (engine.js)
+                "sha256": self.content_hash,
                 "tar_size": self.data["tar_size"],
             },
         }
@@ -132,6 +141,9 @@ def check_manifest(manifest: t.Any) -> dict:
     _check_file_entry(data, "data")
     if not isinstance(data.get("tar_size"), int) or data["tar_size"] <= 0:
         raise InstallError("The manifest's data has no tar_size.")
+    tar_sha256 = data.get("tar_sha256")
+    if tar_sha256 is not None and not (isinstance(tar_sha256, str) and re.fullmatch(r"[0-9a-f]{64}", tar_sha256)):
+        raise InstallError("The manifest's data has a bad tar_sha256.")
     maps = data.get("maps")
     if not isinstance(maps, list) or not maps:
         raise InstallError("The manifest lists no maps.")
@@ -266,7 +278,7 @@ class Builds:
             tmp = packed.with_name(packed.name + ".partial")
             shutil.copyfile(src / data["name"], tmp)
             tmp.replace(packed)
-        unpacked = self.game / data["sha256"][:16]
+        unpacked = self.game / (data.get("tar_sha256") or data["sha256"])[:16]
         if not unpacked.is_dir():
             self.progress = "Unpacking the game data for co-op servers"
             self.game.mkdir(parents=True, exist_ok=True)

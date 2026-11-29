@@ -54,7 +54,8 @@ def main() -> None:
         "upstream": json.loads(args.upstream.read_text()),
         "client": [entry(args.out / "nzportable.mjs"), entry(args.out / "nzportable.wasm")],
         "server": entry(args.out / args.server.name),
-        "data": data | {"tar_size": data_info["tar_size"], "maps": data_info["maps"]},
+        "data": data
+        | {"tar_size": data_info["tar_size"], "tar_sha256": data_info["tar_sha256"], "maps": data_info["maps"]},
     }
     (args.out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     print(f"Release {args.version} in {args.out}")
