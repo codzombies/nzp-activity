@@ -1,0 +1,3 @@
+#!/bin/sh
+# Stands in for pkg-config in Makefile.web: Emscripten's SDL2 is a port switched on by a flag, not a .pc file
+echo "-sUSE_SDL=2"

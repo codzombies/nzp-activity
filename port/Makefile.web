@@ -1,0 +1,61 @@
+# Builds the browser (WebAssembly) client from a vril-engine checkout with port/patches applied.
+#
+#   cd vril-engine && emmake make -f /path/to/nzp-activity/port/Makefile.web
+#
+# pipeline/build-client.sh does both, on a copy of the checkout, in Emscripten's Docker image.
+#
+# It includes upstream's own Makefile.sdl, so the source lists, defines and new files upstream adds all come along.
+# Only these differ from the SDL desktop build:
+#   - net_udp_sdl.c is replaced by src/net_ws.c, UDP over one WebSocket to the bot (see that file)
+#   - music_sdl.c is replaced by src/web_music.c: Emscripten's SDL2 has one audio device, which sound effects use,
+#     so the browser plays music itself. Its music_update also gives the browser its turn every frame
+#   - gl_vidsdl.c's SDL_GL_SetAttribute is renamed, so src/web_glue.c can drop its desktop GL version request
+#   - the link step makes an ES module with Emscripten's SDL2 and fixed-function GL emulation
+
+PORT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
+
+# Set before the include: Makefile.sdl only fills these in when they are still empty
+BUILD ?= build/web
+TARGET ?= $(BUILD)/nzportable.mjs
+PKG_CONFIG := $(PORT)/tools/pkg-config-emscripten
+CFLAGS ?= -O2
+
+include Makefile.sdl
+
+WEB_SOURCES := $(wildcard $(PORT)/src/*.c)
+WEB_OBJECTS := $(patsubst $(PORT)/src/%.c,$(BUILD)/web/%.o,$(WEB_SOURCES))
+UDP_OBJECT := $(BUILD)/platform/sdl/net_udp_sdl.o
+MUSIC_OBJECT := $(BUILD)/platform/sdl/music_sdl.o
+VIDEO_OBJECT := $(BUILD)/platform/sdl/gl/gl_vidsdl.o
+# Overrides SDL_strlcpy/strlcat in a shared libSDL2. Emscripten's SDL2 is linked statically and has both already
+COMPAT_OBJECT := $(BUILD)/platform/sdl/compat_sdl.o
+
+# Read by the link recipe in Makefile.sdl, which expands them when it runs
+OBJECTS := $(filter-out $(UDP_OBJECT) $(MUSIC_OBJECT) $(COMPAT_OBJECT),$(OBJECTS)) $(WEB_OBJECTS)
+# Optimization for the link step, and room for extra link flags (make WEB_LDFLAGS="-O2 -g" for a debug build)
+WEB_LDFLAGS ?= -O2
+LDLIBS := \
+	-sUSE_SDL=2 \
+	-sLEGACY_GL_EMULATION \
+	-sASYNCIFY -sASYNCIFY_IGNORE_INDIRECT -sASYNCIFY_STACK_SIZE=65536 \
+	-sINITIAL_MEMORY=268435456 -sALLOW_MEMORY_GROWTH -sSTACK_SIZE=4194304 \
+	-sMODULARIZE -sEXPORT_ES6 -sEXPORT_NAME=createNZP -sENVIRONMENT=web \
+	-sINVOKE_RUN=0 -sEXIT_RUNTIME=0 -sFORCE_FILESYSTEM \
+	-sEXPORTED_RUNTIME_METHODS=FS,callMain,ccall,cwrap \
+	-sEXPORTED_FUNCTIONS=_main,_nzp_command,_nzp_connected \
+	--js-library $(PORT)/js/library_nzpnet.js --pre-js $(PORT)/js/pre.js \
+	-lidbfs.js -lm $(WEB_LDFLAGS)
+
+$(TARGET): $(WEB_OBJECTS) $(PORT)/js/library_nzpnet.js $(PORT)/js/pre.js
+
+# Makefile.sdl lists every SDL platform file as a prerequisite. These two are replaced (UDP needs BSD sockets the
+# browser doesn't have, music needs SDL_mixer), so they get empty stand-ins that the link leaves out
+$(UDP_OBJECT) $(MUSIC_OBJECT):
+	@mkdir -p $(@D)
+	@touch $@
+# Asks for desktop GL 2.1; web_glue.c drops that part (see nzp_SDL_GL_SetAttribute)
+$(VIDEO_OBJECT): CPPFLAGS += -DSDL_GL_SetAttribute=nzp_SDL_GL_SetAttribute
+
+$(BUILD)/web/%.o: $(PORT)/src/%.c $(BUILD)/_build_info.h
+	@mkdir -p $(@D)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@

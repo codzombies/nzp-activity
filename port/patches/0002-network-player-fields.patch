@@ -1,0 +1,515 @@
+From: NZ:P Activity <noreply@example.invalid>
+Subject: [PATCH] Send clients the player fields they read from sv_player
+
+The client read its own player's fields (maxspeed, facingenemy, ADS_Offset,
+Flash_Offset, Flash_Size, Weapon_Name, useprint_touch, view_ofs) from the
+server's edict through sv_player, and timed HUD effects with sv.time. Both
+exist only when the client hosts the game: on a remote server's client
+sv_player is NULL and sv.time stays 0, so it reads stray memory (and
+PR_GetString stops the engine), and screen flashes never end.
+
+svc_clientdata now carries the fields, and the client reads them from cl,
+the same way whether it hosts the game or not. They go out every frame
+they are set, like the rest of clientdata, so a lost datagram costs a
+frame, not a stale value. The HUD and view time effects from cl.time,
+which follows the server's clock.
+
+The fields follow upstream's sbeed_network_rebase where they overlap: the
+same cl names and SU_ bits, with SU_EXTENDBYTE for a third byte of bits.
+The client reads the bits as unsigned (with SU_PRIGRENADES at bit 15,
+MSG_ReadShort set every bit above it).
+
+Aim snap traces against the server's zombies, so it only runs when
+the client hosts the game.
+---
+diff --git a/source/cl_input.c b/source/cl_input.c
+index d1abc20..795de46 100644
+--- a/source/cl_input.c
++++ b/source/cl_input.c
+@@ -429,7 +429,7 @@ void CL_AdjustAngles (void)
+ 	// cut look speed in half when facing enemy, unless
+ 	// mag is empty
+ 	if (IN_GetActiveDevice() == IN_DEVICE_GAMEPAD && in_aimassist.value &&
+-		(sv_player->v.facingenemy == 1) && cl.stats[STAT_CURRENTMAG] > 0) {
++		(cl.facingenemy == 1) && cl.stats[STAT_CURRENTMAG] > 0) {
+ 		speed *= 0.5f;
+ 	}
+ 	// additionally, slice look speed when ADS/scopes
+@@ -501,7 +501,7 @@ void CL_BaseMove (usercmd_t *cmd)
+ 	Q_memset (cmd, 0, sizeof(*cmd));
+ 
+ 	// cypress - we handle movespeed in QC now.
+-	cl_backspeed = cl_forwardspeed = cl_sidespeed = sv_player->v.maxspeed;
++	cl_backspeed = cl_forwardspeed = cl_sidespeed = cl.maxspeed;
+ 
+ 	// Throttle side and back speeds
+ 	cl_sidespeed *= 0.8f;
+@@ -607,6 +607,10 @@ void CL_Aim_Snap(void)
+ 	vec3_t distVec, zOrg, pOrg;
+ 	//32 is v_ofs num
+ 
++	// This traces against the server's zombies, which only a client hosting the game has
++	if (!sv.active)
++		return;
++
+ 	bz = sv.edicts;
+ 
+ 	int vofs = 32;//32 is actual v_ofs num
+diff --git a/source/cl_main.c b/source/cl_main.c
+index f30557a..f6aaa96 100644
+--- a/source/cl_main.c
++++ b/source/cl_main.c
+@@ -754,9 +754,9 @@ void CL_RelinkEntities (void)
+ 				smokeorg[2] += cl.viewheight; // account for beta maps
+ 				VectorCopy(smokeorg,start);
+ 
+-				right_offset	 = sv_player->v.Flash_Offset[0];
+-				up_offset		 = sv_player->v.Flash_Offset[1];
+-				forward_offset 	 = sv_player->v.Flash_Offset[2];
++				right_offset	 = cl.flash_offset[0];
++				up_offset		 = cl.flash_offset[1];
++				forward_offset 	 = cl.flash_offset[2];
+ 				 
+ 				right_offset	= right_offset/1000;
+ 				up_offset		= up_offset/1000;
+@@ -1052,7 +1052,7 @@ void CL_SendCmd (void)
+ 		if (!in_disable_analog.value)
+ 			IN_Move (&cmd);
+ 
+-		move_limit = sv_player->v.maxspeed;
++		move_limit = cl.maxspeed;
+ 
+ 		if (waypoint_mode.value)
+ 			move_limit *= 1.5f;
+diff --git a/source/cl_parse.c b/source/cl_parse.c
+index fae4643..58006f8 100644
+--- a/source/cl_parse.c
++++ b/source/cl_parse.c
+@@ -913,6 +913,29 @@ void CL_ParseClientdata (int bits)
+ 	i = MSG_ReadShort ();
+ 	if (cl.stats[STAT_GUNGAME_SCOREGOAL] != i)
+ 		cl.stats[STAT_GUNGAME_SCOREGOAL] = i;
++
++	if (bits & SU_WEAPON)
++	{
++		Q_strncpyz (cl.weaponname, MSG_ReadString (), sizeof(cl.weaponname));
++		for (i=0 ; i<3 ; i++)
++			cl.ads_offset[i] = MSG_ReadFloat ();
++		for (i=0 ; i<3 ; i++)
++			cl.flash_offset[i] = MSG_ReadFloat ();
++		cl.flash_size = MSG_ReadFloat ();
++	}
++	else
++	{
++		cl.weaponname[0] = 0;
++		VectorClear (cl.ads_offset);
++		VectorClear (cl.flash_offset);
++		cl.flash_size = 0;
++	}
++	cl.facingenemy = (bits & SU_FACINGENEMY) ? MSG_ReadByte () : 0;
++	if (bits & SU_TOUCHSTRING)
++		Q_strncpyz (cl.touchstring, MSG_ReadString (), sizeof(cl.touchstring));
++	else
++		cl.touchstring[0] = 0;
++	cl.maxspeed = (bits & SU_MAXSPEED) ? MSG_ReadFloat () : 0;
+ }
+ 
+ /*
+@@ -977,7 +1000,7 @@ void CL_ParseWeaponFire (void)
+ 	vec3_t		kick;
+ 	int recoil_rate = MSG_ReadLong();
+ 	return_time = recoil_rate > 0 ? 60.0 / recoil_rate : 0;
+-	crosshair_spread_time = return_time + sv.time;
++	crosshair_spread_time = return_time + cl.time;
+ 
+ 	kick[0] = MSG_ReadCoord()/5;
+ 	kick[1] = MSG_ReadCoord()/5;
+@@ -1086,7 +1109,9 @@ void CL_ParseServerMessage (void)
+ 			break;
+ 
+ 		case svc_clientdata:
+-			i = MSG_ReadShort ();
++			i = (unsigned short)MSG_ReadShort ();
++			if (i & SU_EXTENDBYTE)
++				i |= MSG_ReadByte () << 16;
+ 			CL_ParseClientdata (i);
+ 			break;
+ 
+@@ -1172,21 +1197,21 @@ void CL_ParseServerMessage (void)
+ 
+ 		case svc_screenflash:
+ 			screenflash_color = MSG_ReadByte();
+-			screenflash_duration = sv.time + MSG_ReadByte();
++			screenflash_duration = cl.time + MSG_ReadByte();
+ 			screenflash_type = MSG_ReadByte();
+ 			screenflash_worktime = 0;
+-			screenflash_starttime = sv.time;
++			screenflash_starttime = cl.time;
+ 
+ 			if (screenflash_color == SCREENFLASH_COLOR_WHITE && scr_whiteflash.value == 1)
+ 				screenflash_color = SCREENFLASH_COLOR_BLACK;
+ 			break;
+ 
+ 		case svc_bettyprompt:
+-			bettyprompt_time = sv.time + 4;
++			bettyprompt_time = cl.time + 4;
+ 			break;
+ 
+ 		case svc_playername:
+-			nameprint_time = sv.time + 11;
++			nameprint_time = cl.time + 11;
+ 			strcpy(player_name, MSG_ReadString());
+ 			break;
+ 
+diff --git a/source/client.h b/source/client.h
+index aedf344..02bdf85 100644
+--- a/source/client.h
++++ b/source/client.h
+@@ -177,6 +177,16 @@ typedef struct
+ 	float	item_gettime[32];	// cl.time of aquiring item, for blinking
+ 	float		faceanimtime;	// use anim frame if cl.time < this
+ 
++	// The player's own fields the client draws and moves with, from svc_clientdata. A client of a remote server
++	// has no sv_player to read them from
++	float		maxspeed;
++	int			facingenemy;
++	vec3_t		ads_offset;
++	vec3_t		flash_offset;
++	float		flash_size;
++	char		weaponname[32];
++	char		touchstring[32];
++
+ 	cshift_t	cshifts[NUM_CSHIFTS];	// color shifts for damage, powerups
+ 	cshift_t	prev_cshifts[NUM_CSHIFTS];	// and content types
+ 
+diff --git a/source/input.c b/source/input.c
+index 129e8d7..5500cae 100644
+--- a/source/input.c
++++ b/source/input.c
+@@ -249,7 +249,7 @@ void IN_Move(usercmd_t *cmd)
+ 
+ 	speed = sensitivity.value;
+ 	if (IN_GetActiveDevice() == IN_DEVICE_GAMEPAD && in_aimassist.value &&
+-		sv_player->v.facingenemy == 1 && cl.stats[STAT_CURRENTMAG] > 0)
++		cl.facingenemy == 1 && cl.stats[STAT_CURRENTMAG] > 0)
+ 		speed *= 0.5f;
+ 	if (cl.stats[STAT_ZOOM] == 1)
+ 		speed *= 0.5f;
+@@ -264,7 +264,7 @@ void IN_Move(usercmd_t *cmd)
+ 		* look_y * (float)host_frametime;
+ 	cl.viewangles[PITCH] = IN_Clamp(cl.viewangles[PITCH], -70.0f, 80.0f);
+ 
+-	cl_backspeed = cl_forwardspeed = cl_sidespeed = sv_player->v.maxspeed;
++	cl_backspeed = cl_forwardspeed = cl_sidespeed = cl.maxspeed;
+ 	cl_sidespeed *= 0.8f;
+ 	cl_backspeed *= 0.7f;
+ 	move_x = IN_ShapeAxis(move_stick.x, cl_sidespeed, tolerance, acceleration);
+diff --git a/source/protocol.h b/source/protocol.h
+index fa37326..454cf86 100644
+--- a/source/protocol.h
++++ b/source/protocol.h
+@@ -66,9 +66,13 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ #define	SU_ONGROUND		(1<<10)		// no data follows, the bit is it
+ #define	SU_INWATER		(1<<11)		// no data follows, the bit is it
+ #define	SU_WEAPONFRAME	(1<<12)
+-#define	SU_WEAPON		(1<<14)
+-#define	SU_PRIGRENADES	(1<<15)
+-#define	SU_SECGRENADES	(1<<16)
++#define	SU_WEAPON		(1<<14)		// weapon name, ADS and muzzle flash follow
++#define	SU_EXTENDBYTE	(1<<15)		// one more byte of bits follows, for the ones below
++#define	SU_PRIGRENADES	(1<<16)
++#define	SU_SECGRENADES	(1<<17)
++#define	SU_FACINGENEMY	(1<<18)
++#define	SU_TOUCHSTRING	(1<<19)
++#define	SU_MAXSPEED		(1<<20)
+ #define	SU_GRENADES		(1<<13)
+ 
+ // a sound with no channel is a local only sound
+diff --git a/source/render/r_hud.c b/source/render/r_hud.c
+index cba3972..b70a697 100644
+--- a/source/render/r_hud.c
++++ b/source/render/r_hud.c
+@@ -553,7 +553,7 @@ void
+ HUD_UsePrint(int index, int cost)
+ {
+     const char * button;
+-    const char * touch = sv_player ? PR_GetString(sv_player->v.useprint_touch) : "";
++    const char * touch = cl.touchstring;
+ 
+     if (index < 0 || index >= HUD_USEPRINT_COUNT) {
+         Con_Printf("Useprint index %i out of range\n", index);
+@@ -1985,7 +1985,7 @@ HUD_ProgressBar(void)
+     float progressbar;
+ 
+     if (cl.progress_bar) {
+-        progressbar = 100 - ((cl.progress_bar - sv.time) * 10);
++        progressbar = 100 - ((cl.progress_bar - cl.time) * 10);
+         if (progressbar >= 100)
+             progressbar = 100;
+         Draw_FillByColor((vid.width) / 2 - 51, vid.height * 0.75 - 1, 102, 5, 0, 0, 0, 100);
+@@ -2354,7 +2354,7 @@ HUD_Weapon(void)
+     int x;
+     int y = vid.height - (HUD_EQUIPMENT_BOTTOM_OFFSET + 12) * vid.scale;
+ 
+-    strcpy(str, PR_GetString(sv_player->v.Weapon_Name));
++    strcpy(str, cl.weaponname);
+     if (strcmp(str, last_weapon_name)) {
+         Q_strncpyz(last_weapon_name, str, sizeof(last_weapon_name));
+         weapon_name_time = Sys_FloatTime() + 3;
+@@ -2410,8 +2410,8 @@ HUD_PlayerName(void)
+ {
+     int alpha = 255;
+ 
+-    if (nameprint_time - sv.time < 1)
+-        alpha = (int) ((nameprint_time - sv.time) * 255);
++    if (nameprint_time - cl.time < 1)
++        alpha = (int) ((nameprint_time - cl.time) * 255);
+ 
+     Draw_ColoredString(70 * vid.scale, vid.height - (70 * vid.scale), player_name, 255, 255, 255, alpha, vid.scale);
+ }
+@@ -2502,11 +2502,11 @@ HUD_Hitmark(int type)
+ {
+     if (type == HITMARK_DEATH) {
+         hud_hitmarker_type        = HITMARK_DEATH;
+-        hud_hitmarker_time        = sv.time + 0.2;
+-        hud_hitmarker_ignore_time = sv.time + 0.2;
+-    } else if (hud_hitmarker_ignore_time <= sv.time) {
++        hud_hitmarker_time        = cl.time + 0.2;
++        hud_hitmarker_ignore_time = cl.time + 0.2;
++    } else if (hud_hitmarker_ignore_time <= cl.time) {
+         hud_hitmarker_type = HITMARK_NORMAL;
+-        hud_hitmarker_time = sv.time + 0.3;
++        hud_hitmarker_time = cl.time + 0.3;
+     }
+ }
+ 
+@@ -2518,10 +2518,10 @@ HUD_DrawHitmark(void)
+     int color;
+     int size;
+ 
+-    if (!cl_hitmarkers.value || hud_hitmarker_time <= sv.time)
++    if (!cl_hitmarkers.value || hud_hitmarker_time <= cl.time)
+         return;
+ 
+-    remaining = (float) (hud_hitmarker_time - sv.time);
++    remaining = (float) (hud_hitmarker_time - cl.time);
+     if (hud_hitmarker_type == HITMARK_DEATH) {
+         alpha = remaining * 5.0f;
+         color = 191;
+@@ -2693,7 +2693,7 @@ HUD_Crosshair(void)
+     static int last_weapon = -1;
+     static float opacity   = 255;
+     int weapon = cl.stats[STAT_ACTIVEWEAPON];
+-    int color  = sv_player && sv_player->v.facingenemy ? 0 : 255;
++    int color  = cl.facingenemy ? 0 : 255;
+     int spread, pixel_spread, maxspread, thickness, length;
+     int cx = vid.width / 2;
+     int cy = vid.height / 2;
+@@ -2715,7 +2715,7 @@ HUD_Crosshair(void)
+         Draw_FillByColor(cx, 0, 1, vid.height, 255, 0, 0, 128);
+         Draw_FillByColor(0, cy, vid.width, 1, 0, 255, 0, 128);
+     }
+-    if (crosshair_spread_time > sv.time && crosshair_spread_time) {
++    if (crosshair_spread_time > cl.time && crosshair_spread_time) {
+         cur_spread += 10;
+     } else {
+         cur_spread -= 4;
+@@ -2744,8 +2744,8 @@ HUD_Crosshair(void)
+         if (moving && (int) crosshair.value == 1 && spread < maxspread)
+             spread += (maxspread - spread) * 0.5f;
+         if ((int) crosshair.value == 1 && spread > maxspread) spread = maxspread;
+-        if (sv_player && sv_player->v.view_ofs[2] == 8) spread *= 0.80f;
+-        else if (sv_player && sv_player->v.view_ofs[2] == -10) spread *= 0.65f;
++        if (cl.viewheight == 8) spread *= 0.80f;
++        else if (cl.viewheight == -10) spread *= 0.65f;
+         crosshair_offset_step += (spread - crosshair_offset_step) * ((int) crosshair.value == 4 ? 0.05f : 0.5f);
+         spread       = (int) crosshair_offset_step;
+         pixel_spread = (int) (spread * vid.scale);
+@@ -2782,7 +2782,7 @@ HUD_GunGame(void)
+         sprintf(weapon_id, "You've passed all weapons!");
+         sprintf(point_info, "The Winner can choose to End the Game");
+     } else {
+-        sprintf(weapon_id, "%s [%d/32]", PR_GetString(sv_player->v.Weapon_Name), cl.stats[STAT_GUNGAME_IDX] + 1);
++        sprintf(weapon_id, "%s [%d/32]", cl.weaponname, cl.stats[STAT_GUNGAME_IDX] + 1);
+         sprintf(point_info, "[%d] Score until next Weapon", cl.stats[STAT_GUNGAME_SCOREGOAL]);
+     }
+ 
+@@ -2868,7 +2868,7 @@ HUD_Draw(void)
+ 
+     if (key_dest == key_menu_pause) {
+         // Make sure we still draw the screen flash.
+-        if (screenflash_duration > sv.time)
++        if (screenflash_duration > cl.time)
+             HUD_Screenflash();
+         return;
+     }
+@@ -2884,13 +2884,13 @@ HUD_Draw(void)
+     }
+ 
+     if (cl_cinematic.value) {
+-        if (screenflash_duration > sv.time)
++        if (screenflash_duration > cl.time)
+             HUD_Screenflash();
+         return;
+     }
+ 
+     // We shouldn't draw anything during the game intro fade.
+-    if (screenflash_color == SCREENFLASH_COLOR_BLACK && screenflash_duration > sv.time) {
++    if (screenflash_color == SCREENFLASH_COLOR_BLACK && screenflash_duration > cl.time) {
+         HUD_Screenflash();
+         return;
+     }
+@@ -2899,7 +2899,7 @@ HUD_Draw(void)
+         HUD_EndScreen();
+ 
+         // Make sure we still draw the screen flash.
+-        if (screenflash_duration > sv.time)
++        if (screenflash_duration > cl.time)
+             HUD_Screenflash();
+ 
+         return;
+@@ -2913,23 +2913,23 @@ HUD_Draw(void)
+         HUD_Points();
+         HUD_Point_Change();
+ 
+-        if (screenflash_duration > sv.time)
++        if (screenflash_duration > cl.time)
+             HUD_Screenflash();
+ 
+         return;
+     }
+ 
+-    if (bettyprompt_time > sv.time)
++    if (bettyprompt_time > cl.time)
+         HUD_BettyPrompt();
+ 
+-    if (nameprint_time > sv.time)
++    if (nameprint_time > cl.time)
+         HUD_PlayerName();
+ 
+     HUD_Blood();
+     HUD_Crosshair();
+     if (cl.stats[STAT_ZOOM] == 2) {
+         HUD_Equipment();
+-        if (screenflash_duration > sv.time)
++        if (screenflash_duration > cl.time)
+             HUD_Screenflash();
+         return;
+     }
+@@ -2951,7 +2951,7 @@ HUD_Draw(void)
+     }
+     HUD_Points();
+     HUD_Point_Change();
+-    if (hud_maxammo_endtime > sv.time)
++    if (hud_maxammo_endtime > cl.time)
+         HUD_MaxAmmo();
+ 
+     switch (current_gamemode) {
+@@ -2963,6 +2963,6 @@ HUD_Draw(void)
+     HUD_PlayerDebugInfo();
+ 
+     // This should always come last!
+-    if (screenflash_duration > sv.time)
++    if (screenflash_duration > cl.time)
+         HUD_Screenflash();
+ } /* HUD_Draw */
+diff --git a/source/render/r_particles.c b/source/render/r_particles.c
+index 3b38b6b..ce81b72 100644
+--- a/source/render/r_particles.c
++++ b/source/render/r_particles.c
+@@ -2263,7 +2263,7 @@ QMB_MuzzleFlash(vec3_t org, vec3_t muzzle_axis)
+     timemod = 0.08;
+ 
+     if (!(ISUNDERWATER(TruePointContents(org)))) {
+-        size = sv_player->v.Flash_Size;
++        size = cl.flash_size;
+ 
+         if (size == 0 || cl.stats[STAT_ZOOM] == 2)
+             return;
+diff --git a/source/sv_main.c b/source/sv_main.c
+index e6ff890..2758827 100644
+--- a/source/sv_main.c
++++ b/source/sv_main.c
+@@ -778,6 +778,21 @@ void SV_WriteClientdataToMessage (edict_t *ent, sizebuf_t *msg)
+ 	if (ent->v.grenades)
+ 		bits |= SU_GRENADES;
+ 
++	if (ent->v.weapon)
++		bits |= SU_WEAPON;
++
++	if (ent->v.facingenemy)
++		bits |= SU_FACINGENEMY;
++
++	if (*PR_GetString(ent->v.useprint_touch))
++		bits |= SU_TOUCHSTRING;
++
++	if (ent->v.maxspeed)
++		bits |= SU_MAXSPEED;
++
++	if (bits & ~0xffff)
++		bits |= SU_EXTENDBYTE;
++
+ // send the data
+ 
+ 	MSG_WriteByte(msg, svc_updatestat);
+@@ -786,6 +801,8 @@ void SV_WriteClientdataToMessage (edict_t *ent, sizebuf_t *msg)
+ 
+ 	MSG_WriteByte (msg, svc_clientdata);
+ 	MSG_WriteShort (msg, bits);
++	if (bits & SU_EXTENDBYTE)
++		MSG_WriteByte (msg, bits >> 16);
+ 
+ 	if (bits & SU_VIEWHEIGHT)
+ 		MSG_WriteChar (msg, ent->v.view_ofs[2]);
+@@ -838,6 +855,22 @@ void SV_WriteClientdataToMessage (edict_t *ent, sizebuf_t *msg)
+ 	MSG_WriteByte (msg, ent->v.gungame_weapon_idx);
+ 	// Send the remaining score, independent of spendable points.
+ 	MSG_WriteShort (msg, ent->v.gungame_score_threshold - PR_GetEdictFloat(ent, "score"));
++
++	if (bits & SU_WEAPON)
++	{
++		MSG_WriteString (msg, PR_GetString(ent->v.Weapon_Name));
++		for (i=0 ; i<3 ; i++)
++			MSG_WriteFloat (msg, ent->v.ADS_Offset[i]);
++		for (i=0 ; i<3 ; i++)
++			MSG_WriteFloat (msg, ent->v.Flash_Offset[i]);
++		MSG_WriteFloat (msg, ent->v.Flash_Size);
++	}
++	if (bits & SU_FACINGENEMY)
++		MSG_WriteByte (msg, ent->v.facingenemy);
++	if (bits & SU_TOUCHSTRING)
++		MSG_WriteString (msg, PR_GetString(ent->v.useprint_touch));
++	if (bits & SU_MAXSPEED)
++		MSG_WriteFloat (msg, ent->v.maxspeed);
+ }
+ 
+ /*
+diff --git a/source/view.c b/source/view.c
+index c2f5a32..a271d68 100644
+--- a/source/view.c
++++ b/source/view.c
+@@ -949,9 +949,9 @@ void DropRecoilKick (void)
+ {
+ 	float	len;
+ 
+-	if (crosshair_spread_time > sv.time)
++	if (crosshair_spread_time > cl.time)
+ 		return;
+-	float decay_time = fminf((float)host_frametime, (float)(sv.time - crosshair_spread_time));
++	float decay_time = fminf((float)host_frametime, (float)(cl.time - crosshair_spread_time));
+ 	len = VectorNormalize (cl.gun_kick);
+ 
+ 	//Con_Printf ("len = %f\n",len);
+@@ -1128,9 +1128,9 @@ void V_CalcRefdef (void)
+ 	vec3_t ADSOffset;
+ 	if(cl.stats[STAT_ZOOM] == 1 || cl.stats[STAT_ZOOM] == 2)
+ 	{
+-		ADSOffset[0] = sv_player->v.ADS_Offset[0];
+-		ADSOffset[1] = sv_player->v.ADS_Offset[1];
+-		ADSOffset[2] = sv_player->v.ADS_Offset[2];
++		ADSOffset[0] = cl.ads_offset[0];
++		ADSOffset[1] = cl.ads_offset[1];
++		ADSOffset[2] = cl.ads_offset[2];
+ 		
+ 		ADSOffset[0] = ADSOffset[0]/1000;
+ 		ADSOffset[1] = ADSOffset[1]/1000;

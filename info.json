@@ -1,0 +1,7 @@
+{
+  "author": ["CodZombies"],
+  "name": "nzp-activity",
+  "short": "Nazi Zombies: Portable as a Discord Activity",
+  "description": "Nazi Zombies: Portable (NZ:P) in Discord through ActivityHub, solo or in co-op with your voice channel.",
+  "install_msg": "Thanks for adding nzp-activity! Install the cog with [p]cog install nzp-activity nzportable. It needs ActivityHub 0.19.0 or later."
+}

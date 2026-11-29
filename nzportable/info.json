@@ -1,0 +1,28 @@
+{
+  "author": [
+    "CodZombies"
+  ],
+  "name": "NZPortable",
+  "short": "Nazi Zombies: Portable as a Discord Activity, solo or in co-op with your voice channel",
+  "description": "Play Nazi Zombies: Portable (NZ:P) inside Discord through ActivityHub. Solo games run in the player's browser. Co-op games run on a dedicated server the bot starts for each voice channel, with up to 4 players. The game installs and updates itself from a GitHub release built by this project's pipeline. Linux x86_64 bots only (for co-op servers). Needs ActivityHub 0.19.0 or later.",
+  "end_user_data_statement": "This cog stores no data about users. Co-op tickets and invites are kept in memory for a few minutes. Game settings players change are saved in their own browser.",
+  "install_msg": "Thanks for installing NZPortable! It is an ActivityHub game: install and set up ActivityHub first (https://github.com/vertyco/vrt-cogs/tree/main/activityhub).\n\nThen install the game with `[p]nzpset update`. `[p]nzpset status` shows what is installed and running.",
+  "min_bot_version": "3.5.0",
+  "min_python_version": [
+    3,
+    11,
+    0
+  ],
+  "permissions": [
+    "send_messages",
+    "embed_links"
+  ],
+  "requirements": [],
+  "tags": [
+    "activityhub",
+    "games",
+    "activity",
+    "nzp"
+  ],
+  "type": "COG"
+}

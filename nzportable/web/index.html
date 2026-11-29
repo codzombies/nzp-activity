@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Nazi Zombies: Portable</title>
+    <link rel="stylesheet" href="lobby.css" />
+  </head>
+  <body>
+    <canvas id="canvas" tabindex="-1" hidden></canvas>
+
+    <main id="lobby">
+      <header>
+        <img src="icon.png" alt="" width="72" height="72" />
+        <div>
+          <h1>Nazi Zombies: Portable</h1>
+          <p id="version" class="muted"></p>
+        </div>
+      </header>
+
+      <section id="invite-card" class="card highlight" hidden>
+        <h2 id="invite-title"></h2>
+        <p id="invite-detail" class="muted"></p>
+        <button type="button" id="invite-join" class="primary">Join game</button>
+      </section>
+
+      <section id="coop" class="card" hidden>
+        <h2>Co-op in this channel</h2>
+        <div id="room-running" hidden>
+          <p id="room-detail"></p>
+          <p id="room-players" class="muted"></p>
+          <div class="row">
+            <button type="button" id="room-join" class="primary">Join game</button>
+            <button type="button" id="room-stop" class="quiet" hidden>End game</button>
+          </div>
+        </div>
+        <p id="room-starting" class="muted" hidden>Starting the co-op server…</p>
+        <form id="host" hidden>
+          <label>Map <select id="host-map"></select></label>
+          <label>Mode <select id="host-mode"></select></label>
+          <label>Difficulty <select id="host-difficulty"></select></label>
+          <div class="row">
+            <button type="submit" class="primary">Host co-op</button>
+            <span class="muted">Up to 4 players. Everyone in this voice channel can join.</span>
+          </div>
+        </form>
+      </section>
+
+      <section class="card">
+        <div class="row">
+          <button type="button" id="solo">Play solo</button>
+          <button type="button" id="invite-friends" class="quiet" hidden>Invite friends</button>
+        </div>
+        <p class="muted">Mouse and keyboard. Click the game to aim, Esc for the menu.</p>
+      </section>
+
+      <p id="error" role="alert" hidden></p>
+    </main>
+
+    <div id="loading" hidden>
+      <p id="loading-stage">Loading</p>
+      <div class="bar"><div id="loading-bar"></div></div>
+      <p class="muted">The first start downloads about 70 MB of game data. Later starts use the saved copy.</p>
+    </div>
+
+    <div id="ended" hidden>
+      <div class="card">
+        <h2 id="ended-title"></h2>
+        <p id="ended-detail" class="muted"></p>
+        <button type="button" id="ended-back" class="primary">Back to the lobby</button>
+      </div>
+    </div>
+
+    <script type="module" src="lobby.js"></script>
+  </body>
+</html>

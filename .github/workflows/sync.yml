@@ -1,0 +1,94 @@
+# Builds a new release whenever the NZ:P team publishes something new (an engine commit, a QuakeC or assets build), or
+# when this repository's port/ or pipeline/ changes. Bots running the NZPortable cog install the newest release on
+# their own (see the README).
+name: Sync with upstream
+
+on:
+  schedule:
+    - cron: "17 */3 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Build and publish even when nothing changed
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths: ["port/**", "pipeline/**", ".github/workflows/sync.yml"]
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: sync
+  cancel-in-progress: false
+
+env:
+  KEEP_RELEASES: 10
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check upstream
+        id: check
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -I pipeline/upstream.py state > upstream.json
+          cat upstream.json
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern manifest.json --output last.json 2>/dev/null || rm -f last.json
+          if [ "${{ inputs.force }}" = "true" ] || python3 -I pipeline/upstream.py changed upstream.json last.json; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build
+        if: steps.check.outputs.build == 'true'
+        run: WORK="$RUNNER_TEMP/work" pipeline/build.sh release upstream.json
+
+      - name: Publish
+        if: steps.check.outputs.build == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -I - <<'PY' > notes.md
+          import json
+          m = json.load(open("release/manifest.json"))
+          u = m["upstream"]
+          commit = u["vril-engine"]["commit"]
+          print(f"Built from [vril-engine@{commit[:7]}](https://github.com/nzp-team/vril-engine/commit/{commit}),")
+          print(f"QuakeC bleeding-edge of {u['quakec']['updated']} and assets of {u['assets']['updated']}.")
+          print()
+          print(f"{len(m['data']['maps'])} maps: " + ", ".join(x["title"] for x in m["data"]["maps"]) + ".")
+          PY
+          version=$(python3 -I -c "import json; print(json.load(open('release/manifest.json'))['version'])")
+          gh release create "v$version" release/* --title "NZ:P Activity $version" --notes-file notes.md --latest
+
+      - name: Remove old releases
+        if: steps.check.outputs.build == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release list --limit 100 --json tagName,createdAt --jq 'sort_by(.createdAt) | reverse | .[].tagName' \
+            | tail -n +$((KEEP_RELEASES + 1)) \
+            | while read -r tag; do gh release delete "$tag" --cleanup-tag --yes; done
+
+      - name: Report a failed sync
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="Upstream sync is failing"
+          run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          body="The sync run $run failed. Bots keep the last good release meanwhile. If a patch in port/patches no longer applies, upstream changed that code: update the patch, or drop it if upstream fixed the bug."
+          issue=$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number')
+          if [ -n "$issue" ]; then
+            gh issue comment "$issue" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body"
+          fi

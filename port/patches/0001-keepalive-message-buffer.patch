@@ -1,0 +1,22 @@
+From: NZ:P Activity <noreply@example.invalid>
+Subject: [PATCH] CL_KeepaliveMessage: size the saved message to NET_MAXMESSAGE
+
+NET_MAXMESSAGE is 16384 on every platform, but CL_KeepaliveMessage copied
+net_message into an 8192-byte stack buffer. NZ:P's server info (its precache
+list) is larger than 8192 bytes, so connecting to any remote server
+overflowed the stack. Local games never reach this: it returns early
+when sv.active.
+---
+diff --git a/source/cl_parse.c b/source/cl_parse.c
+index fae4643..8aa651e 100644
+--- a/source/cl_parse.c
++++ b/source/cl_parse.c
+@@ -222,7 +222,7 @@ void CL_KeepaliveMessage (void)
+ 	static double lastmsg;//BLUBSFIX, this was a float
+ 	int		ret;
+ 	sizebuf_t	old;
+-	byte		olddata[8192];
++	byte		olddata[NET_MAXMESSAGE];
+ 
+ 	if (sv.active)
+ 	{

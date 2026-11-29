@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+/release/
+/work/
+/tests/data/
+/tests/redbot-data/
+/tests/*.png
+.ruff_cache/
