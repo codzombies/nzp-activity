@@ -29,6 +29,7 @@ extern int music_loop;
 static int applied_music_volume = -1;
 
 void nzp_wait_frame(void);
+void nzp_check_menu(void);
 
 EM_JS(int, nzp_music_play, (const char *path, int loop, int volume), {
 	const music = Module.nzpMusic || (Module.nzpMusic = { element: new Audio(), url: null, ended: false });
@@ -126,5 +127,6 @@ void music_update(void)
 	// A track that wasn't looping finished: snd_music.c starts the next one when it sees this
 	if (music_job_started && nzp_music_ended())
 		music_job_started = 0;
+	nzp_check_menu();
 	nzp_wait_frame();
 }

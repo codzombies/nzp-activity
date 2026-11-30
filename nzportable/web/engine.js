@@ -28,6 +28,8 @@ function idb(db, store, mode, run) {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(store, mode);
     const request = run(tx.objectStore(store));
+    // Nothing more comes: without this a page that is going away might not live to see the save through
+    if (mode === "readwrite" && tx.commit) tx.commit();
     tx.oncomplete = () => resolve(request && request.result);
     tx.onerror = () => reject(tx.error);
     tx.onabort = () => reject(tx.error);
@@ -132,6 +134,10 @@ function isUserFile(path, gameFiles) {
   return path.endsWith("/config.cfg") || !gameFiles.has(path);
 }
 
+function sameBytes(a, b) {
+  return !!a && a.length === b.length && a.every((byte, i) => byte === b[i]);
+}
+
 /**
  * Start the engine.
  * @param {object} o
@@ -167,6 +173,7 @@ export async function startEngine(o) {
   // A path like "builds/<version>/" would read as a package name to import(): resolve it against the page first
   const build = new URL(o.build, document.baseURI).href;
   const { default: createNZP } = await import(`${build}nzportable.mjs`);
+  let running = false;
   const module = await createNZP({
     canvas: o.canvas,
     nzpNet: o.net || null,
@@ -174,8 +181,17 @@ export async function startEngine(o) {
     print: (line) => console.log(line),
     printErr: (line) => console.warn(line),
     // Quit Game from the menu (0), or an engine error (Sys_Error exits with 1): see pre.js
-    nzpOnQuit: (code) => o.onExit(code),
-    onAbort: (what) => o.onExit(-1, what),
+    nzpOnQuit: (code) => {
+      // A clean exit just wrote config.cfg
+      running = false;
+      saveUserFiles().then(() => o.onExit(code));
+    },
+    // The player left the menu or the console (web_glue.c). Not during the engine's frame, which this is called from
+    nzpOnMenuClosed: () => setTimeout(saveUserFiles, 0),
+    onAbort: (what) => {
+      running = false;
+      o.onExit(-1, what);
+    },
   });
   const { FS } = module;
   const gameFiles = new Set();
@@ -190,35 +206,48 @@ export async function startEngine(o) {
   writeTree(FS, GAME_DIR, Object.entries(saved).map(([path, data]) => ({ path, data })));
   FS.writeFile(`${GAME_DIR}/nzp/version.txt`, `${o.version}\n`);
 
-  // Anything the engine writes after it started is the player's: save it now and then, and when the page goes away.
-  // Only what changed is read, and nothing is written when nothing changed: this runs during the game
+  // Anything the engine writes after it started is the player's. It is saved when it may have changed, never on a
+  // timer: when the player leaves the menu or the console, and when the page is hidden or goes away
   const mtimes = new Map(walk(FS, GAME_DIR).map(({ path, mtime }) => [path, mtime]));
-  let saving = false;
-  async function saveUserFiles() {
-    if (!db || saving) return;
-    saving = true;
-    const changed = [];
+  let unsaved = false;
+  // The engine writes config.cfg only when it shuts down, so it is asked to each time (nzp_write_config). Builds from
+  // before that call don't have it
+  function writeConfig() {
+    if (!running || !module._nzp_write_config) return;
     try {
-      const files = { ...saved };
+      module._nzp_write_config();
+    } catch (e) {
+      console.warn("NZ:P: couldn't write config.cfg", e);
+    }
+  }
+  // Everything up to the IndexedDB request happens before this returns, for a page that is going away
+  async function saveUserFiles() {
+    if (!db) return;
+    try {
+      writeConfig();
+      let changed = false;
       for (const { path, mtime } of walk(FS, GAME_DIR)) {
         const name = path.slice(GAME_DIR.length + 1);
         if (mtime === mtimes.get(path) || !isUserFile(name, gameFiles)) continue;
-        files[name] = FS.readFile(path);
-        changed.push([path, mtime]);
+        mtimes.set(path, mtime);
+        const data = FS.readFile(path);
+        if (sameBytes(saved[name], data)) continue;
+        saved[name] = data;
+        changed = true;
       }
-      if (!changed.length) return;
-      await idb(db, USER_KEY, "readwrite", (s) => s.put(files, "files"));
-      Object.assign(saved, files);
-      for (const [path, mtime] of changed) mtimes.set(path, mtime);
+      unsaved = unsaved || changed;
+      if (!unsaved) return;
+      unsaved = false;
+      await idb(db, USER_KEY, "readwrite", (s) => s.put(saved, "files"));
     } catch (e) {
+      unsaved = true;
       console.warn("NZ:P: couldn't save settings", e);
-    } finally {
-      saving = false;
     }
   }
-  const timer = setInterval(saveUserFiles, 15000);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) saveUserFiles();
+  });
   window.addEventListener("pagehide", () => {
-    clearInterval(timer);
     saveUserFiles();
   });
 
@@ -229,6 +258,7 @@ export async function startEngine(o) {
   const density = Math.min(window.devicePixelRatio || 1, 2);
   o.canvas.width = Math.round(width * density);
   o.canvas.height = Math.round(height * density);
+  running = true;
   module.callMain(["-basedir", GAME_DIR, "-width", String(width), "-height", String(height), ...o.args]);
   return {
     module,

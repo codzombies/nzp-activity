@@ -42,7 +42,7 @@ LDLIBS := \
 	-sMODULARIZE -sEXPORT_ES6 -sEXPORT_NAME=createNZP -sENVIRONMENT=web \
 	-sINVOKE_RUN=0 -sEXIT_RUNTIME=0 -sFORCE_FILESYSTEM \
 	-sEXPORTED_RUNTIME_METHODS=FS,callMain,ccall,cwrap \
-	-sEXPORTED_FUNCTIONS=_main,_nzp_command,_nzp_connected \
+	-sEXPORTED_FUNCTIONS=_main,_nzp_command,_nzp_connected,_nzp_write_config \
 	--js-library $(PORT)/js/library_nzpnet.js --pre-js $(PORT)/js/pre.js \
 	-lidbfs.js -lm $(WEB_LDFLAGS)
 

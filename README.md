@@ -49,6 +49,10 @@ Players use these:
 
 Slash commands need `[p]slash enable nzp` and `[p]slash sync`, as usual for Red.
 
+### When co-op lags for everyone at once
+
+All co-op traffic passes through the bot, so a cog that blocks the bot freezes every co-op game. While a co-op game runs, the cog watches for this and logs each freeze over 0.4 seconds as `red.nzportable.stalls`, with the code that was running (see `stalls.py` for how to read it).
+
 ### How co-op works
 
 Each voice channel's Activity window is one room. One player there picks a map, mode and difficulty and presses **Host co-op**. The cog then starts an NZ:P dedicated server for that room. Everyone else in the voice channel sees the game in the lobby and presses **Join game**, up to 4 players. The server stops on its own once nobody has been connected for 2 minutes. The host or a mod can end the game early from the lobby.
@@ -101,7 +105,7 @@ The workflow opens an issue named "Upstream sync is failing", or comments on the
 
 - **`src/net_ws.c`** replaces the UDP driver with the WebSocket bridge. `js/library_nzpnet.js` connects it to the page's `net.js`.
 - **`src/web_music.c`** plays music with an `<audio>` element. Emscripten's SDL2 has one audio device, and sound effects use it. Its `music_update`, which runs every frame, also gives the browser its turn (Asyncify).
-- **`src/web_glue.c`** drops the desktop OpenGL version request, so the GL 1 renderer runs on Emscripten's GL emulation.
+- **`src/web_glue.c`** drops the desktop OpenGL version request, so the GL 1 renderer runs on Emscripten's GL emulation. It also lets the page have `config.cfg` written, which upstream does only when the engine shuts down: the page saves it when the player leaves the menu or the console, and when the page is hidden or closes.
 - **`js/pre.js`** keeps a hidden tab's game ticking, and tells the page when the engine quits.
 
 New upstream source files come along without changes here.

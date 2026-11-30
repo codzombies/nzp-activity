@@ -48,6 +48,28 @@ EMSCRIPTEN_KEEPALIVE void nzp_command(const char *text)
 	Cbuf_AddText("\n");
 }
 
+void Host_WriteConfiguration (void);
+
+// For the page: write config.cfg now. Upstream writes it only when the engine shuts down, and a page that closes or
+// reloads never gets there. The first frame runs the player's config.cfg: before that this would save the defaults
+EMSCRIPTEN_KEEPALIVE void nzp_write_config(void)
+{
+	if (host_initialized && host_framecount > 0)
+		Host_WriteConfiguration();
+}
+
+// Every frame (web_music.c): tell the page when the player leaves the menu or the console, which is where settings
+// change
+void nzp_check_menu(void)
+{
+	static qboolean was_open;
+	qboolean open = key_dest == key_menu || key_dest == key_menu_pause || key_dest == key_console;
+
+	if (was_open && !open)
+		EM_ASM({ if (Module.nzpOnMenuClosed) Module.nzpOnMenuClosed(); });
+	was_open = open;
+}
+
 // For the page: whether the client is connected to a server (1), in its menu or loading (0)
 EMSCRIPTEN_KEEPALIVE int nzp_connected(void)
 {

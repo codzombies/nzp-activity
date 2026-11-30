@@ -147,17 +147,18 @@ async function play({ build, data, version, args, net, label }) {
 }
 
 // The pause menu's END GAME disconnects inside the engine, which then shows its own main menu: a co-op player has
-// left the game, so reload the page, back to the lobby (engine.js saves the player's settings on pagehide). The
-// engine's quit command can't do this: it only works from the console. A reconnect, such as the restart after a
-// game over, keeps the client connected, so only a real disconnect counts
+// left the game, so save their settings and reload the page, back to the lobby. The engine's quit command can't do
+// this: it only works from the console. A reconnect, such as the restart after a game over, keeps the client
+// connected, so only a real disconnect counts
 function watchCoopExit(engine, net) {
   let joined = false;
-  const timer = setInterval(() => {
+  const timer = setInterval(async () => {
     if (!playing) clearInterval(timer);
     else if (engine.connected()) joined = true;
     else if (joined) {
       clearInterval(timer);
       playing = false;
+      await engine.save();
       net.disconnect();
       location.reload();
     }

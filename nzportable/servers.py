@@ -24,6 +24,7 @@ from pathlib import Path
 
 from .builds import Release
 from .netquake import ServerInfo, query
+from .stalls import StallWatch
 
 log = logging.getLogger("red.nzportable.servers")
 
@@ -126,6 +127,7 @@ class Servers:
         self.guild_limit = 2
         self.idle_timeout = 120.0
         self.task: asyncio.Task | None = None
+        self.stalls = StallWatch()
 
     def start_monitor(self) -> None:
         self.kill_orphans()
@@ -283,6 +285,7 @@ class Servers:
         )
         self.by_room[room_id] = server
         self._save_pids()
+        self.stalls.start()
         log.info("Starting NZ:P co-op server on port %s: %s for room %s", port, map_name, room_id)
 
         deadline = time.monotonic() + START_TIMEOUT
@@ -304,6 +307,8 @@ class Servers:
         if self.by_room.get(server.room_id) is server:
             del self.by_room[server.room_id]
             self._save_pids()
+            if not self.by_room:
+                self.stalls.stop()
         process = server.process
         if process.returncode is None:
             with contextlib.suppress(ProcessLookupError):
@@ -322,6 +327,7 @@ class Servers:
         for task in self.starting.values():
             task.cancel()
         await asyncio.gather(*(self.stop(s) for s in list(self.by_room.values())), return_exceptions=True)
+        self.stalls.stop()
         self.pidfile.unlink(missing_ok=True)
 
     async def monitor(self) -> None:

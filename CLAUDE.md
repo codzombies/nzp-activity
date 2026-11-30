@@ -10,6 +10,7 @@ NZ:P Activity runs Nazi Zombies: Portable (the nzp-team's Vril engine) as an Act
   - `builds.py`: installing releases.
   - `bridge.py`: the WebSocket-to-UDP relay.
   - `netquake.py`: server queries.
+  - `stalls.py`: logs what blocked the bot's event loop during a co-op game.
   - `web/`: the lobby page and engine loader, which the cog copies into its data folder's `web/` (the hub's `web_dir`).
 - `port/`: the browser build of the engine.
   - `Makefile.web` includes upstream's `Makefile.sdl`.
