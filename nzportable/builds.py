@@ -344,9 +344,12 @@ class Builds:
         async with session.get(assets["manifest.json"]) as resp:
             if resp.status != 200:
                 raise InstallError(f"Downloading manifest.json failed: HTTP {resp.status}.")
-            raw = await resp.content.read(MAX_MANIFEST + 1)
-        if len(raw) > MAX_MANIFEST:
-            raise InstallError("manifest.json is too big.")
+            # Not content.read(n): that returns what has arrived so far, which can be part of the file
+            raw = bytearray()
+            async for chunk in resp.content.iter_chunked(CHUNK):
+                raw += chunk
+                if len(raw) > MAX_MANIFEST:
+                    raise InstallError("manifest.json is too big.")
         try:
             manifest = check_manifest(json.loads(raw))
         except ValueError as e:
