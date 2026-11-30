@@ -1,0 +1,22 @@
+From: NZ:P Activity <noreply@example.invalid>
+Subject: [PATCH] SDL: sleep between frames on a dedicated server
+
+The SDL main loop calls Host_Frame without ever sleeping. A client is paced by
+vsync, but a dedicated server has no display, so it spins through
+Host_FilterTime until its next frame is due and takes a whole CPU core.
+Sleep 1 ms per pass there.
+---
+diff --git a/source/platform/sdl/sys_sdl.c b/source/platform/sdl/sys_sdl.c
+index 9391807..1f36718 100644
+--- a/source/platform/sdl/sys_sdl.c
++++ b/source/platform/sdl/sys_sdl.c
+@@ -408,6 +408,9 @@ int main(int argc, char **argv)
+ 		Host_Frame(now - oldtime);
+ 		music_update();
+ 		oldtime = now;
++		// No display or vsync paces a dedicated server: without this it spins a whole core between frames
++		if (cls.state == ca_dedicated)
++			Sys_Sleep();
+ 	}
+ 	if (host_initialized)
+ 		Host_Shutdown();

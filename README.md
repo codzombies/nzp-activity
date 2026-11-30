@@ -114,6 +114,7 @@ New upstream source files come along without changes here.
 - **`0002-network-player-fields.patch`**: the client read its own player's fields from the server's memory through `sv_player`: speed, aim-down-sights and muzzle-flash offsets, the weapon name, the use prompt and the enemy in the crosshair. It also timed HUD effects with `sv.time`. Both exist only when the client hosts the game, so a remote client crashed or glitched. The patch sends those fields in `svc_clientdata`, and times HUD effects with `cl.time`. It follows upstream's own unfinished `sbeed_network_rebase` branch where the two overlap: the same `cl` field names and `SU_` bits. Aim snap still needs the server's zombies, so it only works when the client hosts the game.
 
 - **`0003-coop-client-pause-menu.patch`**: Escape opened the pause menu only on the machine that runs the server. A co-op client got the main menu instead, with no way back into the game, so it couldn't change settings during a game. The patch opens the pause menu whenever the client is connected, and greys out RESTART LEVEL there, since only the server can restart.
+- **`0004-dedicated-server-sleep.patch`**: the SDL main loop never sleeps, so a dedicated server used a whole CPU core while it waited for its next frame. The patch sleeps 1 ms per pass on a dedicated server.
 
 Two other upstream issues are handled outside the engine:
 

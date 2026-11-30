@@ -4,7 +4,8 @@
 // so fetch() hands over the plain tar, which is unpacked into the engine's in-memory file system. The tar is kept in
 // IndexedDB under its hash, so the 110 MB download happens once per data version, not once per visit or per engine
 // update. Files the engine writes (config.cfg and other settings) are saved to IndexedDB as well and put back on the
-// next start, since the in-memory file system forgets everything when the page closes.
+// next start, since the in-memory file system forgets everything when the page closes. The engine's asset cache
+// (_cache/, about 60 MB) is not: it is rebuilt in a second or so, and saving it stops the game for a moment.
 
 const DB_NAME = "nzportable";
 const GAME_DIR = "/game";
@@ -124,6 +125,13 @@ function walk(FS, dir, found = []) {
   return found;
 }
 
+// Whether a file is the player's to keep. Game data isn't, except config.cfg, which the engine rewrites: a saved
+// copy would win over newer game data
+function isUserFile(path, gameFiles) {
+  if (path.includes("/_cache/") || path.endsWith("/version.txt")) return false;
+  return path.endsWith("/config.cfg") || !gameFiles.has(path);
+}
+
 /**
  * Start the engine.
  * @param {object} o
@@ -159,7 +167,6 @@ export async function startEngine(o) {
   // A path like "builds/<version>/" would read as a package name to import(): resolve it against the page first
   const build = new URL(o.build, document.baseURI).href;
   const { default: createNZP } = await import(`${build}nzportable.mjs`);
-  let startedAt = 0;
   const module = await createNZP({
     canvas: o.canvas,
     nzpNet: o.net || null,
@@ -171,25 +178,38 @@ export async function startEngine(o) {
     onAbort: (what) => o.onExit(-1, what),
   });
   const { FS } = module;
+  const gameFiles = new Set();
+  for (const { path } of tarEntries(tar)) gameFiles.add(path);
+  // Earlier versions saved the asset cache and some game data too
+  const stale = Object.keys(saved).filter((path) => !isUserFile(path, gameFiles));
+  if (stale.length) {
+    for (const path of stale) delete saved[path];
+    await idb(db, USER_KEY, "readwrite", (s) => s.put(saved, "files")).catch(() => null);
+  }
   writeTree(FS, GAME_DIR, tarEntries(tar));
   writeTree(FS, GAME_DIR, Object.entries(saved).map(([path, data]) => ({ path, data })));
   FS.writeFile(`${GAME_DIR}/nzp/version.txt`, `${o.version}\n`);
-  startedAt = Date.now();
 
-  // Anything the engine wrote after it started is the player's: save it now and then, and when the page goes away
+  // Anything the engine writes after it started is the player's: save it now and then, and when the page goes away.
+  // Only what changed is read, and nothing is written when nothing changed: this runs during the game
+  const mtimes = new Map(walk(FS, GAME_DIR).map(({ path, mtime }) => [path, mtime]));
   let saving = false;
   async function saveUserFiles() {
     if (!db || saving) return;
     saving = true;
+    const changed = [];
     try {
       const files = { ...saved };
       for (const { path, mtime } of walk(FS, GAME_DIR)) {
-        if (mtime >= startedAt && !path.endsWith("/version.txt")) {
-          files[path.slice(GAME_DIR.length + 1)] = FS.readFile(path);
-        }
+        const name = path.slice(GAME_DIR.length + 1);
+        if (mtime === mtimes.get(path) || !isUserFile(name, gameFiles)) continue;
+        files[name] = FS.readFile(path);
+        changed.push([path, mtime]);
       }
-      Object.assign(saved, files);
+      if (!changed.length) return;
       await idb(db, USER_KEY, "readwrite", (s) => s.put(files, "files"));
+      Object.assign(saved, files);
+      for (const [path, mtime] of changed) mtimes.set(path, mtime);
     } catch (e) {
       console.warn("NZ:P: couldn't save settings", e);
     } finally {
