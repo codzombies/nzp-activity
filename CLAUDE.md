@@ -46,6 +46,20 @@ Related checkouts sit next to this repo in the workspace, and are only ever read
 - **Never call Red's `data_manager.create_temp_config()`:** it writes into the user's real `~/.config/Red-DiscordBot/config.json`. `tests/serve.py` sets the basic config in memory instead.
 - **Don't use `pkill -f <pattern>`:** it matches its own shell. Select processes by executable (`ps -eo pid,args | awk ...`).
 
+## When the sync workflow fails
+
+The usual cause: upstream changed code that a patch touches, and the Build step says `patch does not apply`. Bots keep the last good release, the workflow opens (or comments on) an issue titled "Upstream sync is failing", and every 3-hourly run fails until it's fixed. Nothing closes that issue on its own.
+
+1. `gh run list`, then `gh run view <id> --log`. The "Check upstream" step prints the exact commit and release files. The last good commit ends the newest release's tag.
+2. Clone `nzp-team/vril-engine` in full into the scratchpad (3-way merges need the old blobs, and the sibling checkout may be behind). Read `git diff <last good> <new> -- source` before touching the patch: an update can also bring a new protocol, new client code or client-side files.
+3. The build stops at the first patch that fails, so check every one. Commit the patches before the broken one in the clone, then `git apply -3` that patch. Keep upstream's side of each conflict, then redo only what the patch is for. Drop a hunk when upstream's rewrite no longer needs it.
+4. A patch that applies isn't enough. New upstream code can have the bug that patch 0002 fixes, so this must find nothing in the patched tree:
+   `grep -nE 'sv\.time|sv_player' source/cl_*.c source/view.c source/input.c source/render/*.c source/menu/*.c source/snd*.c`
+   Look at new `sv.active`, `sv.edicts` and `svs.` uses in client code too.
+5. Write the patch back as its header (up to `---`) plus the diff, and apply the whole series to a clean checkout of the commit. The other patches can stay as they are if they apply with offsets. Update the header and the README's "Patches" if what the patch does changed.
+6. Run `pipeline/build.sh`, then the browser tests (see Testing). Also play what the update changed: host a new map, fire, aim, throw a grenade, open the scoreboard (Tab), and stand still until the game ends and restarts.
+7. Ask before pushing. A push to `main` that changes `port/`, `pipeline/` or `sync.yml` starts the workflow, which publishes a release that bots install on their own. Other files, like this one, don't start it.
+
 ## Building
 
 ```sh
@@ -78,5 +92,12 @@ docker run --rm --network host -u $(id -u):$(id -g) -e HOME=/tmp -e npm_config_c
 - `invite.mjs`: an invited player joins from another room. It also checks the refusals (bad map, no invite, a non-host ending the game) and what players see when a game ends.
 
 Open the screenshots with the Read tool. A test only passes when the screenshots show the game, the log has no `pageerror`, and `/state` shows the expected players.
+
+Before trusting a result:
+
+- **Check which build ran:** the server's log shows `builds/<your version>/` for each engine load. `serve.py` turns the cog's auto-update off, or it would switch to the latest *published* release mid-test. With `REAL_RED=1` the installed release persists in `tests/redbot-data`, and the release folder is then ignored.
+- **Use a fresh `NZP_HARNESS_DATA` folder** (stand-in only), and `NZP_URL` for another port, to keep runs apart. The stand-in needs only `aiohttp` and `discord.py` in a Python 3.11 venv, which is enough when no Python changed.
+- **Compare with the last good release** before calling something a regression: `gh release download <tag> -D <folder>` gives a folder `serve.py` can run.
+- **Normal in the screenshots:** a player who joins mid-round (Bob) sees GAME OVER and the scoreboard until they spawn, and the ammo and grenade HUD fades out. In `pause.mjs`, `/state` can still list Bob right after he leaves.
 
 What the harness can't cover is Discord itself: the Discord proxy, `hub.launch`, slash commands and the invite dialog. The user tests those on their own bot.

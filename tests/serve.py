@@ -85,11 +85,13 @@ async def main():
         bot = Red(cli_flags=parse_cli_flags(["nzp-harness"]), bot_dir=HERE, intents=discord.Intents.default())
         bot.wait_until_red_ready = Bot().wait_until_red_ready
         cog = NZPortable(bot)
+        await cog.config.auto_update.set(False)  # test this release, not the latest published one
         await bot.add_cog(cog)
         print("app commands:", [c.qualified_name for c in bot.tree.walk_commands()], flush=True)
         print("text commands:", sorted(c.qualified_name for c in cog.walk_commands()), flush=True)
     else:
         cog = NZPortable(Bot())
+        await cog.config.auto_update.set(False)  # test this release, not the latest published one
         await cog.cog_load()
     if cog.builds.current is None:
         print("installing", release_dir, flush=True)
