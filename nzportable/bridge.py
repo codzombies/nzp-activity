@@ -36,6 +36,8 @@ from .netquake import CCREP_ACCEPT, CCREP_REJECT, accepted_port, control_command
 log = logging.getLogger("red.nzportable.bridge")
 
 CLOSE_PORT = 0xFFFF
+# Close code for a relay whose server quit at the end of its game (sv_gameover_quit): the page returns to its lobby
+GAME_OVER = 4001
 # NetQuake's largest datagram is well under this
 MAX_DATAGRAM = 8192
 # Sockets one player may open. The engine uses two: one for the connection, one it keeps for server queries
@@ -83,6 +85,8 @@ class Relay:
         self.waiting: dict[tuple[int, int], asyncio.Future] = {}
         self.packets_up = 0
         self.packets_down = 0
+        # The WebSocket's close code when the server stops: GAME_OVER tells the page to go back to its lobby
+        self.close_code = 1000
 
     def from_server(self, number: int, data: bytes, addr: tuple) -> None:
         host, port = addr[0], addr[1]
@@ -192,7 +196,7 @@ class Relay:
             for number in list(self.sockets):
                 self._close_socket(number)
             if not self.ws.closed:
-                await self.ws.close()
+                await self.ws.close(code=self.close_code)
 
 
 async def first_text(ws: web.WebSocketResponse, timeout: float = 10.0) -> str | None:

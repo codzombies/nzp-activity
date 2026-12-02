@@ -108,7 +108,7 @@ The workflow opens an issue named "Upstream sync is failing", or comments on the
 - **`src/web_glue.c`** drops the desktop OpenGL version request, so the GL 1 renderer runs on Emscripten's GL emulation. It also lets the page have `config.cfg` written, which upstream does only when the engine shuts down: the page saves it when the player leaves the menu or the console, and when the page is hidden or closes.
 - **`js/pre.js`** keeps a hidden tab's game ticking, and tells the page when the engine quits.
 
-New upstream source files come along without changes here.
+New upstream source files come along without changes here. The window icon that upstream's Makefile makes with ffmpeg is replaced by a blank one in both builds: a browser tab and a headless server have no window to put it on.
 
 ### Patches, and what to tell upstream
 
@@ -119,11 +119,13 @@ New upstream source files come along without changes here.
 
 - **`0003-coop-client-pause-menu.patch`**: Escape opened the pause menu only on the machine that runs the server. A co-op client got the main menu instead, with no way back into the game, so it couldn't change settings during a game. The patch opens the pause menu whenever the client is connected, and greys out RESTART LEVEL there, since only the server can restart.
 - **`0004-dedicated-server-sleep.patch`**: the SDL main loop never sleeps, so a dedicated server used a whole CPU core while it waited for its next frame. The patch sleeps 1 ms per pass on a dedicated server.
+- **`0005-dedicated-server-joiners-gameover.patch`**: two things for the co-op servers. First, a QuakeC bug: only FTE's `PutClientInServer` makes a player who joins mid-round a spectator. In the standard build that player is neither a player nor a spectator, so no round ever spawns them, and they see GAME OVER for the rest of the game. The patch calls QuakeC's `SpectatorSpawn` for such a player, as FTE does; report it to the QuakeC repository. Second, `sv_gameover_quit 1` makes a dedicated server quit instead of restarting the map when a game over ends. The cog sets it, so a lost game sends every player back to the lobby, where the room can host again. This part is the Activity's own, not a fix to report.
 
-Two other upstream issues are handled outside the engine:
+Other upstream issues are handled outside the engine:
 
 - Connecting from the main menu (`connect`, unlike `map`) leaves the menu up while the client loads the map. The menu then draws with textures that were just reset, and the engine stops. The browser joins with `nzp_join`, which closes the menu first.
 - The pause menu's END GAME disconnects, which leaves a co-op player in the engine's own main menu. The page notices the disconnect and goes back to the lobby.
+- When a co-op game is lost, the server quits (`sv_gameover_quit`, patch 0005). The cog closes every player's bridge with code 4001, and the page saves the player's settings and goes back to the lobby.
 - A dedicated server keeps a player whose game vanished for `net_messagetimeout` seconds, 300 by default, holding one of its 4 slots. Co-op servers start with 20.
 
 ### Licence

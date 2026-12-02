@@ -89,6 +89,7 @@ docker run --rm --network host -u $(id -u):$(id -g) -e HOME=/tmp -e npm_config_c
 
 - `lobby.mjs`: Alice hosts in room vc1 and Bob joins from the lobby, so two players are in one game. Carol, in another room, gets her own host form.
 - `pause.mjs`: a co-op player opens the pause menu, goes into Options and back, resumes, then leaves with END GAME and lands in the lobby.
+- `revive.mjs`: zombies down Alice and Bob revives her, Carol joins mid-round and must spectate, then everyone goes down and the game over sends all three to the lobby. It needs cheats on the server (`set_player_pos`): after `serve.py` installs the release, rename its `server/nzportable` to `nzportable.bin` and put a script there that runs `exec "$(dirname "$0")/nzportable.bin" "$@" +sv_cheats 1`. `god` doesn't protect a co-op player, so both wait in the void instead: Bob with `noclip`, Alice falling, which downs her.
 - `invite.mjs`: an invited player joins from another room. It also checks the refusals (bad map, no invite, a non-host ending the game) and what players see when a game ends.
 
 Open the screenshots with the Read tool. A test only passes when the screenshots show the game, the log has no `pageerror`, and `/state` shows the expected players.

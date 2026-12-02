@@ -22,6 +22,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .bridge import GAME_OVER
 from .builds import Release
 from .netquake import ServerInfo, query
 from .stalls import StallWatch
@@ -65,6 +66,8 @@ class CoopServer:
     # Set when the server stops, which ends every player's bridge to it
     closed: asyncio.Event = field(default_factory=asyncio.Event)
     relays: set = field(default_factory=set)
+    # Waits for the process to exit (_watch_exit)
+    watcher: asyncio.Task | None = None
     idle_since: float | None = field(default_factory=time.monotonic)
     last_query: float = 0.0
 
@@ -249,6 +252,9 @@ class Servers:
                 "-renderer", "headless",
                 "-port", str(port),
                 "+net_messagetimeout", str(MESSAGE_TIMEOUT),
+                # Quit when the game is over, instead of starting it again (patch 0005): the players go back to
+                # the lobby, and the room can host a new game
+                "+sv_gameover_quit", "1",
                 "+sv_gamemode", str(gamemode),
                 "+sv_difficulty", str(difficulty),
                 "+map", map_name,
@@ -285,6 +291,7 @@ class Servers:
         )
         self.by_room[room_id] = server
         self._save_pids()
+        server.watcher = asyncio.create_task(self._watch_exit(server))
         self.stalls.start()
         log.info("Starting NZ:P co-op server on port %s: %s for room %s", port, map_name, room_id)
 
@@ -301,6 +308,26 @@ class Servers:
         log.error("NZ:P co-op server on port %s %s. Its log ends with:\n%s", port, why, _tail(folder / "server.log"))
         await self.stop(server)
         raise ServerError("The co-op server didn't start. The bot owner can find why in the bot's log.")
+
+    async def _watch_exit(self, server: CoopServer) -> None:
+        """Stops a server's room as soon as its process exits: at once, so its players don't wait for the monitor"""
+        returncode = await server.process.wait()
+        # Stopped on purpose, or still starting, where _start reports it
+        if server.closed.is_set() or not server.ready:
+            return
+        if returncode == 0:
+            # sv_gameover_quit: everyone lost, so the players go back to the lobby
+            log.info("NZ:P co-op server on port %s ended its game", server.port)
+            for relay in server.relays:
+                relay.close_code = GAME_OVER
+        else:
+            log.warning(
+                "NZ:P co-op server on port %s exited (%s). Its log ends with:\n%s",
+                server.port,
+                returncode,
+                _tail(server.folder / "server.log"),
+            )
+        await self.stop(server)
 
     async def stop(self, server: CoopServer) -> None:
         server.closed.set()
@@ -336,16 +363,7 @@ class Servers:
             now = time.monotonic()
             for server in list(self.by_room.values()):
                 try:
-                    if server.process.returncode is not None:
-                        log.warning(
-                            "NZ:P co-op server on port %s exited (%s). Its log ends with:\n%s",
-                            server.port,
-                            server.process.returncode,
-                            _tail(server.folder / "server.log"),
-                        )
-                        await self.stop(server)
-                        continue
-                    if not server.ready:
+                    if not server.ready or server.process.returncode is not None:
                         continue
                     if server.relays:
                         server.idle_since = None

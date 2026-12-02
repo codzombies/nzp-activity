@@ -13,6 +13,10 @@ let hub = null;
 let status = null;
 let playing = false;
 let pollTimer = 0;
+// The running engine, so leaving a game can save the player's settings
+let engine = null;
+// The bridge's close code when the co-op server quit because the game is over (bridge.py GAME_OVER)
+const GAME_OVER = 4001;
 
 function showError(text) {
   $("error").textContent = text || "";
@@ -116,7 +120,7 @@ async function play({ build, data, version, args, net, label }) {
   hub?.status(label, { mode: net ? "coop" : "solo" });
   hub?.busy(true);
   try {
-    const engine = await startEngine({
+    engine = await startEngine({
       build,
       data,
       version,
@@ -146,21 +150,28 @@ async function play({ build, data, version, args, net, label }) {
   }
 }
 
+// Leaves a co-op game for the lobby: saves the player's settings and reloads the page. The engine's quit command
+// can't do this: it only works from the console
+async function backToLobby(net) {
+  playing = false;
+  try {
+    await engine?.save();
+  } finally {
+    net.disconnect();
+    location.reload();
+  }
+}
+
 // The pause menu's END GAME disconnects inside the engine, which then shows its own main menu: a co-op player has
-// left the game, so save their settings and reload the page, back to the lobby. The engine's quit command can't do
-// this: it only works from the console. A reconnect, such as the restart after a game over, keeps the client
-// connected, so only a real disconnect counts
+// left the game. A reconnect keeps the client connected, so only a real disconnect counts
 function watchCoopExit(engine, net) {
   let joined = false;
-  const timer = setInterval(async () => {
+  const timer = setInterval(() => {
     if (!playing) clearInterval(timer);
     else if (engine.connected()) joined = true;
     else if (joined) {
       clearInterval(timer);
-      playing = false;
-      await engine.save();
-      net.disconnect();
-      location.reload();
+      backToLobby(net);
     }
   }, 1000);
 }
@@ -193,6 +204,8 @@ async function joinCoop(target) {
   try {
     net = await NetBridge.open(urls.socket, urls.handshake, ticket.ticket, (code) => {
       if (!playing) return;
+      // Everyone lost and the server quit (sv_gameover_quit): back to the lobby, where the room can host again
+      if (code === GAME_OVER) return backToLobby(net);
       playing = false;
       showEnded("Disconnected from the co-op game", code === 1000 ? "" : "The game ended, or the connection dropped.");
     });

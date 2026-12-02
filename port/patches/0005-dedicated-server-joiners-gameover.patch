@@ -1,0 +1,90 @@
+From: NZ:P Activity <noreply@example.invalid>
+Subject: [PATCH] Dedicated server: spawn mid-round joiners, and quit after a
+ game over when asked
+
+A player who joins a dedicated server mid-round should spectate until the next
+round spawns them. PutClientInServer only does that in FTE's QuakeC (its
+`else SpectatorSpawn();` is inside #ifdef FTE): the standard build leaves the
+player with no classname, which EndRound never looks at, so they never spawn
+and see GAME OVER for the rest of the game. When PutClientInServer leaves no
+classname, call QuakeC's SpectatorSpawn, as FTE does. Drop this when the
+QuakeC fix lands.
+
+sv_gameover_quit 1 makes a dedicated server quit, instead of restarting the
+map, at the restart that ends the game-over sequence (a client still has a
+gameover_phase), so whoever runs it can send the players back to a lobby. The
+restart for an empty server is unchanged.
+---
+diff --git a/source/host_cmd.c b/source/host_cmd.c
+index f179c09..54b2d39 100644
+--- a/source/host_cmd.c
++++ b/source/host_cmd.c
+@@ -31,6 +31,9 @@ void Mod_Print (void);
+ Host_Quit_f
+ ==================
+ */
++extern cvar_t sv_gameover_quit;
++dfunction_t *ED_FindFunction (char *name);
++
+ void Host_Quit_f (void)
+ {
+ 	if (key_dest != key_console && cls.state != ca_dedicated)
+@@ -336,6 +339,19 @@ void Host_Restart_f (void)
+ 
+ 	if (cmd_source != src_command)
+ 		return;
++	// A dedicated server can end with its game instead of starting another, so whoever runs it can send the
++	// players back to a lobby. Its game is over when a player is in the game-over sequence
++	if (cls.state == ca_dedicated && sv_gameover_quit.value)
++	{
++		int i;
++		for (i = 0; i < svs.maxclients; i++)
++			if (svs.clients[i].active && PR_GetEdictFloat(svs.clients[i].edict, "gameover_phase"))
++			{
++				Sys_Printf ("Game over: quitting (sv_gameover_quit)\n");
++				Host_ShutdownServer (false);
++				Sys_Quit ();
++			}
++	}
+ 	SV_RestartServer ();
+ }
+ 
+@@ -1005,6 +1021,18 @@ void Host_Spawn_f (void)
+ 			Sys_Printf ("%s entered the game\n", host_client->name);
+ 
+ 		PR_ExecuteProgram (pr_global_struct->PutClientInServer);
++
++		// Only FTE's QuakeC makes a player who joins mid-round a spectator, which the next round spawns. The
++		// standard build leaves them neither a player nor a spectator, so they never spawn: do what FTE does
++		if (!ent->v.classname || !*PR_GetString(ent->v.classname))
++		{
++			dfunction_t *spectate = ED_FindFunction ("SpectatorSpawn");
++			if (spectate)
++			{
++				pr_global_struct->self = EDICT_TO_PROG(ent);
++				PR_ExecuteProgram (spectate - pr_functions);
++			}
++		}
+ 	}
+ 
+ // send all current names, colors, and frag counts
+diff --git a/source/sv_main.c b/source/sv_main.c
+index bf29280..f850f4d 100644
+--- a/source/sv_main.c
++++ b/source/sv_main.c
+@@ -40,6 +40,7 @@ cvar_t  sv_gameconfig = {"sv_gameconfig", "", true};
+ cvar_t 	sv_spoofmonth = {"sv_spoofmonth", "0", true};
+ 
+ cvar_t 	pathfind_test_exit = {"pathfind_test_exit", "0"};
++cvar_t 	sv_gameover_quit = {"sv_gameover_quit", "0"};
+ 
+ /*
+ ===============
+@@ -84,6 +85,7 @@ void SV_Init (void)
+ 	Cvar_RegisterVariable (&sv_spoofmonth);
+ 
+ 	Cvar_RegisterVariable (&pathfind_test_exit);
++	Cvar_RegisterVariable (&sv_gameover_quit);
+ 	Cmd_AddCommand ("pathfind_test", Test_Pathfind_Command);
+ 	
+ 	Cvar_SetValue("sv_maxai", MAX_AI_COUNT);
