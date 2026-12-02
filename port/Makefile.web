@@ -10,6 +10,7 @@
 #   - music_sdl.c is replaced by src/web_music.c: Emscripten's SDL2 has one audio device, which sound effects use,
 #     so the browser plays music itself. Its music_update also gives the browser its turn every frame
 #   - gl_vidsdl.c's SDL_GL_SetAttribute is renamed, so src/web_glue.c can drop its desktop GL version request
+#   - the window icon header is blank, since a browser tab has no window icon
 #   - the link step makes an ES module with Emscripten's SDL2 and fixed-function GL emulation
 
 PORT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
@@ -55,6 +56,15 @@ $(UDP_OBJECT) $(MUSIC_OBJECT):
 	@touch $@
 # Asks for desktop GL 2.1; web_glue.c drops that part (see nzp_SDL_GL_SetAttribute)
 $(VIDEO_OBJECT): CPPFLAGS += -DSDL_GL_SetAttribute=nzp_SDL_GL_SetAttribute
+
+# Makefile.sdl converts art/nzportable.png into the window icon with ffmpeg and xxd, which the Emscripten image lacks.
+# A browser tab has no window icon (Emscripten's SDL_SetWindowIcon does nothing), so the page gets a blank one of the
+# same size instead. This replaces that recipe, and make warns about it
+ifdef ICON_H
+$(ICON_H):
+	@mkdir -p $(@D)
+	@echo 'static const unsigned char nzportable_icon_rgba[128 * 128 * 4];' > $@
+endif
 
 $(BUILD)/web/%.o: $(PORT)/src/%.c $(BUILD)/_build_info.h
 	@mkdir -p $(@D)

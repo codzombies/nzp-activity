@@ -25,6 +25,10 @@ cp -a /vril /src && rm -rf /src/build
 cd /src
 git config --global --add safe.directory /src
 for patch in /port/patches/*.patch; do git apply "$patch"; done
+# Makefile.sdl makes the window icon with ffmpeg and xxd. A headless server has no window, so a blank icon written
+# first (newer than the PNG, so make keeps it) saves installing ffmpeg
+mkdir -p build/server
+echo "static const unsigned char nzportable_icon_rgba[128 * 128 * 4];" > build/server/nzportable_icon.h
 CFLAGS="-O2" make -f Makefile.sdl -j"$(nproc)" BUILD=build/server >/dev/null
 mkdir -p /out/lib
 cp build/server/nzportable /out/nzportable
