@@ -1,0 +1,62 @@
+From: NZ:P Activity <noreply@example.invalid>
+Subject: [PATCH] QCVM: warn about a field store to world instead of stopping
+
+A QuakeC field store to the world entity (STOREF_*) stopped the server with
+"assignment to world entity". In co-op that ends the game for every player.
+LastStand_UnlinkRevivee does such a store, client.firer.firer = world, when
+the downed player's reviver is already gone, and it crashed co-op servers when
+a player pressed use on a downed team mate. FTE, which upstream plays on, only
+warns about these. Warn once per function and skip the store.
+---
+diff --git a/source/qcvm/pr_exec.c b/source/qcvm/pr_exec.c
+index 53cad6e..449b8ad 100644
+--- a/source/qcvm/pr_exec.c
++++ b/source/qcvm/pr_exec.c
+@@ -205,6 +205,24 @@ void PR_RunError (char *error, ...)
+ 	Host_Error ("Program error: %s", string);
+ }
+ 
++/*
++A field store to world, such as LastStand_UnlinkRevivee's client.firer.firer when the downed player has no reviver.
++FTE warns about these and carries on; stopping the server for them ends a co-op game for everyone. The store is
++skipped, and each function is reported once
++*/
++static void PR_WorldStoreWarning (void)
++{
++	static dfunction_t *warned[64];
++	int i;
++
++	for (i = 0; i < 64 && warned[i]; i++)
++		if (warned[i] == pr_xfunction)
++			return;
++	if (i < 64)
++		warned[i] = pr_xfunction;
++	Con_Printf ("QC warning: assignment to world entity in %s, ignored\n", PR_GetString (pr_xfunction->s_name));
++}
++
+ static inline eval_t *PR_VM_GlobalAt (int index, int width)
+ {
+ 	if (index < 0 || index > progs->numglobals - width)
+@@ -445,14 +463,20 @@ while (1)
+ 	case OP_STOREF_I:
+ 		ed = PROG_TO_EDICT(a->edict);
+ 		if (ed == (edict_t *)sv.edicts && sv.state == ss_active)
+-			PR_RunError ("assignment to world entity");
++		{
++			PR_WorldStoreWarning ();
++			break;
++		}
+ 		ptr = (eval_t *)((int *)&ed->v + b->_int);
+ 		PR_VM_StoreScalar(c, ptr);
+ 		break;
+ 	case OP_STOREF_V:
+ 		ed = PROG_TO_EDICT(a->edict);
+ 		if (ed == (edict_t *)sv.edicts && sv.state == ss_active)
+-			PR_RunError ("assignment to world entity");
++		{
++			PR_WorldStoreWarning ();
++			break;
++		}
+ 		ptr = (eval_t *)((int *)&ed->v + b->_int);
+ 		PR_VM_StoreVector(c, ptr);
+ 		break;
