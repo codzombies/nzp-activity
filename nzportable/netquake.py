@@ -11,8 +11,12 @@ import struct
 from dataclasses import dataclass, field
 
 NETFLAG_CTL = 0x80000000
+NETFLAG_UNRELIABLE = 0x00100000
 NETFLAG_LENGTH_MASK = 0x0000FFFF
+NET_HEADERSIZE = 8
 NET_PROTOCOL_VERSION = 3
+# A client message saying it is leaving (protocol.h)
+CLC_DISCONNECT = 2
 
 CCREQ_SERVER_INFO = 0x02
 CCREQ_CONNECT = 0x01
@@ -44,6 +48,26 @@ def accepted_port(packet: bytes) -> int | None:
         return None
     (port,) = struct.unpack_from("<i", packet, 5)
     return port if 0 < port < 65536 else None
+
+
+def unreliable_sequence(packet: bytes) -> int | None:
+    """The sequence number of a game session's unreliable datagram, or None for any other packet"""
+    if len(packet) < NET_HEADERSIZE:
+        return None
+    header, sequence = struct.unpack_from(">II", packet)
+    if header & NETFLAG_CTL or not header & NETFLAG_UNRELIABLE:
+        return None
+    return sequence
+
+
+def disconnect_datagram(sequence: int) -> bytes:
+    """
+    What a client sends when it leaves a game: an unreliable datagram holding clc_disconnect. The server drops the
+    player as soon as it reads it, if it comes from the player's address with a sequence number no older than the
+    last one (Datagram_GetMessage, SV_ReadClientMessage)
+    """
+    body = bytes([CLC_DISCONNECT])
+    return struct.pack(">II", NETFLAG_UNRELIABLE | (NET_HEADERSIZE + len(body)), sequence & 0xFFFFFFFF) + body
 
 
 class Reader:

@@ -40,7 +40,7 @@ Related checkouts sit next to this repo in the workspace, and are only ever read
 - **Connecting from the main menu crashes:** `connect` leaves the menu drawing while the map loads, and the textures were just reset. Join with `nzp_join` (`net_ws.c`), never `+connect`.
 - **Engine code that checks `sv.active` means "this machine runs the server".** Every browser player is a client of the dedicated server, so such checks fail for everyone in co-op (patches 0002 and 0003). Look for them first when something works solo but not in co-op.
 - **`quit` only works from the engine's console.** The page reloads itself to leave a game instead (`lobby.js`).
-- **Ghost players:** a closed browser keeps its slot for `net_messagetimeout` seconds, so servers start with 20.
+- **Ghost players:** a dedicated server keeps a silent player for `net_messagetimeout` seconds (servers start with 20). The bridge ends that sooner: when a relay ends, `Relay.goodbye` sends the `clc_disconnect` datagram the engine sends on quitting. A page that stays open after its player left voice still sends, so `on_voice_state_update` ends that player's relay (close code 4002).
 - **Quake's command parser splits on `:`,** so the page passes `-port P` and connects to the bare host `coop`.
 - **The hub sends `.gz` files with Content-Encoding:** the page receives the plain tar, so `tar_size` is what it counts.
 - **Never call Red's `data_manager.create_temp_config()`:** it writes into the user's real `~/.config/Red-DiscordBot/config.json`. `tests/serve.py` sets the basic config in memory instead.
@@ -90,6 +90,7 @@ docker run --rm --network host -u $(id -u):$(id -g) -e HOME=/tmp -e npm_config_c
 - `lobby.mjs`: Alice hosts in room vc1 and Bob joins from the lobby, so two players are in one game. Carol, in another room, gets her own host form.
 - `pause.mjs`: a co-op player opens the pause menu, goes into Options and back, resumes, then leaves with END GAME and lands in the lobby.
 - `revive.mjs`: zombies down Alice and Bob revives her, Carol joins mid-round and must spectate, then everyone goes down and the game over sends all three to the lobby. It needs cheats on the server (`set_player_pos`): after `serve.py` installs the release, rename its `server/nzportable` to `nzportable.bin` and put a script there that runs `exec "$(dirname "$0")/nzportable.bin" "$@" +sv_cheats 1`. `god` doesn't protect a co-op player, so both wait in the void instead: Bob with `noclip`, Alice falling, which downs her.
+- `voiceleave.mjs`: Bob leaves the voice channel (`POST /debug/leave-voice`) with his page still open; the server must drop him right away and his page say why.
 - `invite.mjs`: an invited player joins from another room. It also checks the refusals (bad map, no invite, a non-host ending the game) and what players see when a game ends.
 
 Open the screenshots with the Read tool. A test only passes when the screenshots show the game, the log has no `pageerror`, and `/state` shows the expected players.

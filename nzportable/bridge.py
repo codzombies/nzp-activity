@@ -31,13 +31,22 @@ import typing as t
 
 from aiohttp import WSMsgType, web
 
-from .netquake import CCREP_ACCEPT, CCREP_REJECT, accepted_port, control_command
+from .netquake import (
+    CCREP_ACCEPT,
+    CCREP_REJECT,
+    accepted_port,
+    control_command,
+    disconnect_datagram,
+    unreliable_sequence,
+)
 
 log = logging.getLogger("red.nzportable.bridge")
 
 CLOSE_PORT = 0xFFFF
 # Close code for a relay whose server quit at the end of its game (sv_gameover_quit): the page returns to its lobby
 GAME_OVER = 4001
+# Close code for a player the bot took out of the game because they left the game's voice channel
+LEFT_VOICE = 4002
 # NetQuake's largest datagram is well under this
 MAX_DATAGRAM = 8192
 # Sockets one player may open. The engine uses two: one for the connection, one it keeps for server queries
@@ -72,9 +81,12 @@ class _Socket(asyncio.DatagramProtocol):
 
 
 class Relay:
-    def __init__(self, ws: web.WebSocketResponse, server_port: int):
+    def __init__(self, ws: web.WebSocketResponse, server_port: int, user_id: int = 0, from_room: bool = True):
         self.ws = ws
         self.server_port = server_port
+        # The Discord user it carries, and whether they opened it from the game's own room (not from an invite)
+        self.user_id = user_id
+        self.from_room = from_room
         # Names this relay for its handshake requests, which carry no login: only the page that opened it knows it
         self.id = secrets.token_urlsafe(18)
         self.allowed = {server_port}
@@ -87,6 +99,12 @@ class Relay:
         self.packets_down = 0
         # The WebSocket's close code when the server stops: GAME_OVER tells the page to go back to its lobby
         self.close_code = 1000
+        # Game sessions: virtual socket -> the port the server moved it to, and the next unreliable sequence number
+        # each one would send, so the relay can say goodbye for a player who went without (goodbye())
+        self.sessions: dict[int, int] = {}
+        self.sequences: dict[int, int] = {}
+        # Set by end(): the cog takes the player out
+        self.ending = asyncio.Event()
 
     def from_server(self, number: int, data: bytes, addr: tuple) -> None:
         host, port = addr[0], addr[1]
@@ -96,6 +114,8 @@ class Relay:
             moved = accepted_port(data)
             if moved is not None:
                 self.allowed.add(moved)
+                self.sessions[number] = moved
+                self.sequences.pop(number, None)
             waiter = self.waiting.get((number, port))
             if waiter is not None and not waiter.done() and control_command(data) in (CCREP_ACCEPT, CCREP_REJECT):
                 # The page is blocked on this answer in handshake(): it gets it there, not twice
@@ -142,6 +162,27 @@ class Relay:
             if self.waiting.get(key) is waiter:
                 del self.waiting[key]
 
+    def end(self, code: int) -> None:
+        """Take the player out of the game: the server drops them now (goodbye), and the page hears `code`"""
+        self.close_code = code
+        self.ending.set()
+
+    def goodbye(self) -> None:
+        """
+        Tell the server the player left, as their engine would when quitting. A browser that closed, or a page that
+        stays open after its player left the voice channel, would otherwise keep the player in the game: until
+        net_messagetimeout for a closed one, for good for one still running. After a player's own disconnect this
+        reaches a closed session, and nothing happens
+        """
+        for number, port in self.sessions.items():
+            sock = self.sockets.get(number)
+            if sock is None or sock.transport is None:
+                continue
+            sequence = self.sequences.get(number, 0)
+            # Three, like the engine's own CL_Disconnect: the first one does it, the others find the session gone
+            for i in range(3):
+                sock.transport.sendto(disconnect_datagram(sequence + i), ("127.0.0.1", port))
+
     def _close_socket(self, number: int) -> None:
         sock = self.sockets.pop(number, None)
         if sock is not None and sock.transport is not None:
@@ -157,10 +198,11 @@ class Relay:
         """Relay until the browser goes away (or `stop` is set, when the server stops)"""
         sender = asyncio.create_task(self._send_down())
         stopper = asyncio.create_task(stop.wait()) if stop is not None else None
+        ender = asyncio.create_task(self.ending.wait())
         try:
             while True:
                 receive = asyncio.ensure_future(self.ws.receive())
-                waiting: set[asyncio.Future] = {receive, sender}
+                waiting: set[asyncio.Future] = {receive, sender, ender}
                 if stopper is not None:
                     waiting.add(stopper)
                 done, _ = await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED)
@@ -181,12 +223,19 @@ class Relay:
                     continue
                 if port not in self.allowed:
                     continue
+                if self.sessions.get(number) == port:
+                    sequence = unreliable_sequence(frame[3:])
+                    if sequence is not None:
+                        self.sequences[number] = sequence + 1
                 sock = await self._socket(number)
                 if sock is not None and sock.transport is not None:
                     sock.transport.sendto(frame[3:], ("127.0.0.1", port))
                     self.packets_up += 1
         finally:
-            for task in (sender, stopper):
+            # The server's stop ends every session at once. Otherwise the player went, one way or another
+            if stop is None or not stop.is_set():
+                self.goodbye()
+            for task in (sender, stopper, ender):
                 if task is None:
                     continue
                 if task.done() and not task.cancelled() and task.exception() is not None:

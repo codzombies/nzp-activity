@@ -1,5 +1,7 @@
 class Cog:
-    pass
+    @staticmethod
+    def listener(*args, **kwargs):
+        return lambda f: f
 
 
 class Context:

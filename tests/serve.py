@@ -7,7 +7,9 @@ Runs the NZPortable cog behind a small stand-in for ActivityHub's web server, fo
 (fakehub.js reads who the player is from the address). With REAL_RED=1 the cog runs on a real Red bot object (Red's
 Config and commands, from a venv with Red installed); without it, on the small stand-in in tests/redbot. Data goes to
 tests/data (or tests/redbot-data with REAL_RED=1). /state shows the running co-op servers, and POST
-/debug/invite?id=<player>&room=<room> records what a text channel invite's Join button would.
+/debug/invite?id=<player>&room=<room> records what a text channel invite's Join button would. POST
+/debug/leave-voice?id=<player>&room=<room> is what Discord tells the bot when that player leaves the room's voice
+channel.
 """
 
 import asyncio
@@ -152,6 +154,15 @@ async def main():
         cog.pending[int(request.query["id"])] = (request.query["room"], time.monotonic() + 600)
         return web.json_response({})
 
+    async def leave_voice(request):
+        # Discord's voice state update for a player leaving the room's voice channel (main.py)
+        from types import SimpleNamespace
+
+        channel = SimpleNamespace(id=abs(hash(request.query["room"])) % 10**6)
+        member = SimpleNamespace(id=int(request.query["id"]), guild=SimpleNamespace(id=100))
+        await cog.on_voice_state_update(member, SimpleNamespace(channel=channel), SimpleNamespace(channel=None))
+        return web.json_response({})
+
     app = web.Application()
     app.router.add_get(f"/games/{KEY}/", index)
     app.router.add_get(f"/games/{KEY}/v/{{path:.+}}", files)
@@ -160,6 +171,7 @@ async def main():
     app.router.add_route("*", f"/games/{KEY}/raw/{{path:.+}}", raw)
     app.router.add_get("/state", state)
     app.router.add_post("/debug/invite", invite)
+    app.router.add_post("/debug/leave-voice", leave_voice)
     runner = web.AppRunner(app)
     await runner.setup()
     await web.TCPSite(runner, "127.0.0.1", port).start()

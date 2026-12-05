@@ -127,7 +127,8 @@ Other upstream issues are handled outside the engine:
 - Connecting from the main menu (`connect`, unlike `map`) leaves the menu up while the client loads the map. The menu then draws with textures that were just reset, and the engine stops. The browser joins with `nzp_join`, which closes the menu first.
 - The pause menu's END GAME disconnects, which leaves a co-op player in the engine's own main menu. The page notices the disconnect and goes back to the lobby.
 - When a co-op game is lost, the server quits (`sv_gameover_quit`, patch 0005). The cog closes every player's bridge with code 4001, and the page saves the player's settings and goes back to the lobby.
-- A dedicated server keeps a player whose game vanished for `net_messagetimeout` seconds, 300 by default, holding one of its 4 slots. Co-op servers start with 20.
+- A dedicated server keeps a player whose game vanished for `net_messagetimeout` seconds, 300 by default, holding one of its 4 slots. Co-op servers start with 20, and the bridge usually doesn't wait that long: when a player's bridge closes, it sends the server the `clc_disconnect` datagram their engine would send on quitting, so the server drops them at once.
+- Discord can keep a player's Activity running after they leave the voice channel, and the page keeps a hidden game ticking so alt-tabbing doesn't drop anyone. The game would then keep them as a player who never moves, and who respawns every round. So when someone leaves a voice channel, the cog closes their bridge to that channel's game with code 4002 (after the goodbye above), and the page tells them why. Players who joined through a text channel invite aren't affected.
 
 ### Licence
 

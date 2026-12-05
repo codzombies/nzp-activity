@@ -17,6 +17,8 @@ let pollTimer = 0;
 let engine = null;
 // The bridge's close code when the co-op server quit because the game is over (bridge.py GAME_OVER)
 const GAME_OVER = 4001;
+// ...and when the bot took this player out of the game because they left its voice channel (bridge.py LEFT_VOICE)
+const LEFT_VOICE = 4002;
 
 function showError(text) {
   $("error").textContent = text || "";
@@ -207,6 +209,9 @@ async function joinCoop(target) {
       // Everyone lost and the server quit (sv_gameover_quit): back to the lobby, where the room can host again
       if (code === GAME_OVER) return backToLobby(net);
       playing = false;
+      if (code === LEFT_VOICE) {
+        return showEnded("You left the co-op game", "You left its voice channel. Join it again to play with them.");
+      }
       showEnded("Disconnected from the co-op game", code === 1000 ? "" : "The game ended, or the connection dropped.");
     });
   } catch (e) {

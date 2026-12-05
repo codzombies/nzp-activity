@@ -27,7 +27,7 @@ from redbot.core.bot import Red
 from redbot.core.data_manager import cog_data_path
 from redbot.core.utils.chat_formatting import box
 
-from .bridge import Relay, first_text
+from .bridge import LEFT_VOICE, Relay, first_text
 from .builds import Builds, InstallError
 from .servers import DIFFICULTIES, GAMEMODES, MAX_PLAYERS, CoopServer, ServerError, Servers
 
@@ -98,8 +98,8 @@ class NZPortable(commands.Cog):
         self.web = self.root / "web"
         self.builds = Builds(self.root, self.web)
         self.servers = Servers(self.root)
-        # One-time bridge tickets: ticket -> (player id, room, expiry)
-        self.tickets: dict[str, tuple[int, str, float]] = {}
+        # One-time bridge tickets: ticket -> (player id, room, expiry, whether they join from the game's own room)
+        self.tickets: dict[str, tuple[int, str, float, bool]] = {}
         self.relays: dict[str, Relay] = {}
         # Invites posted in text channels, by message id -> room. And players who pressed Join: id -> (room, expiry)
         self.invites: dict[int, str] = {}
@@ -253,11 +253,11 @@ class NZPortable(commands.Cog):
         if info is not None and info.players >= MAX_PLAYERS and len(server.relays) >= MAX_PLAYERS:
             return {"error": "That game is full."}
         now = time.monotonic()
-        for ticket, (_, _, expires) in list(self.tickets.items()):
+        for ticket, (_, _, expires, _) in list(self.tickets.items()):
             if expires < now:
                 del self.tickets[ticket]
         ticket = secrets.token_urlsafe(24)
-        self.tickets[ticket] = (ctx.author.id, server.room_id, now + TICKET_LIFETIME)
+        self.tickets[ticket] = (ctx.author.id, server.room_id, now + TICKET_LIFETIME, target == "room")
         if target == "invite":
             self.pending.pop(ctx.author.id, None)
         return {**server.release.page_info(), "ticket": ticket, "port": server.port, "name": _player_name(ctx)}
@@ -283,7 +283,7 @@ class NZPortable(commands.Cog):
             await ws.send_str("That game has ended, or the link to it expired. Try again.")
             await ws.close(code=4100)
             return ws
-        relay = Relay(ws, server.port)
+        relay = Relay(ws, server.port, user_id=entry[0], from_room=entry[3])
         self.relays[relay.id] = relay
         server.relays.add(relay)
         try:
@@ -313,6 +313,27 @@ class NZPortable(commands.Cog):
         return web.Response(body=reply, content_type="application/octet-stream")
 
     # ---- Discord
+
+    @commands.Cog.listener()
+    async def on_voice_state_update(
+        self, member: discord.Member, before: discord.VoiceState, after: discord.VoiceState
+    ) -> None:
+        """
+        Someone who leaves a voice channel leaves its co-op game too. Discord can keep their Activity running after
+        they left, and the page keeps a hidden game going (pre.js), so the game would keep them as a player who
+        never moves. Players who came in through an invite from another channel aren't in the voice channel anyway
+        """
+        left = before.channel
+        if left is None or (after.channel is not None and after.channel.id == left.id):
+            return
+        server = self.servers.find_channel(member.guild.id, left.id)
+        if server is None:
+            return
+        relays = [r for r in server.relays if r.user_id == member.id and r.from_room]
+        for relay in relays:
+            relay.end(LEFT_VOICE)
+        if relays:
+            log.info("Took %s out of the co-op game on port %s: they left its voice channel", member.id, server.port)
 
     async def launch(self, interaction: discord.Interaction) -> bool:
         hub = self.bot.get_cog("ActivityHub")
