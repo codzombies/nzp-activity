@@ -50,6 +50,8 @@ MAX_MANIFEST = 1024 * 1024
 MAX_FILE = 1024 * 1024 * 1024
 USER_AGENT = "nzportable-activity"
 CHUNK = 1024 * 1024
+# How many of the newest releases to look through. The pipeline keeps fewer than this
+LISTED = 30
 
 
 class InstallError(Exception):
@@ -102,6 +104,24 @@ class Release:
                 "tar_size": self.data["tar_size"],
             },
         }
+
+
+def match_release(versions: list[str], wanted: str) -> str | None:
+    """
+    The version `wanted` names: a whole version (with or without the tag's "v"), or the vril-engine commit it was built
+    from, which is the version's last part. `versions` is newest first, and so is the pick when a commit was built twice
+    """
+    wanted = wanted.strip().lower().removeprefix("v")
+    for version in versions:
+        if version.lower() == wanted:
+            return version
+    if not re.fullmatch(r"[0-9a-f]{7,40}", wanted):
+        return None
+    for version in versions:
+        commit = version.rpartition("-")[2].lower()
+        if len(commit) >= 7 and (wanted.startswith(commit) or commit.startswith(wanted)):
+            return version
+    return None
 
 
 def _check_file_entry(entry: t.Any, what: str) -> None:
@@ -338,9 +358,28 @@ class Builds:
             if resp.status != 200:
                 raise InstallError(f"GitHub answered HTTP {resp.status} for {repo}'s latest release.")
             release = await resp.json()
+        return await self._manifest(session, release)
+
+    async def _list(self, session: aiohttp.ClientSession, repo: str) -> dict[str, dict]:
+        """The published releases by version, newest first, as GitHub describes them"""
+        url = f"https://api.github.com/repos/{repo}/releases?per_page={LISTED}"
+        async with session.get(url, headers={"Accept": "application/vnd.github+json"}) as resp:
+            if resp.status != 200:
+                raise InstallError(f"GitHub answered HTTP {resp.status} for {repo}'s releases.")
+            releases = await resp.json()
+        return {r["tag_name"].removeprefix("v"): r for r in releases if not r.get("draft")}
+
+    async def list_github(self, repo: str) -> list[tuple[str, str]]:
+        """The releases of `repo` that can be installed, newest first: (version, the day it was published)"""
+        async with self._session() as session:
+            releases = await self._list(session, repo)
+        return [(version, (r.get("published_at") or "")[:10]) for version, r in releases.items()]
+
+    async def _manifest(self, session: aiohttp.ClientSession, release: dict) -> tuple[dict, dict[str, str]]:
+        """A GitHub release's manifest, and its assets' download addresses by name"""
         assets = {a["name"]: a["browser_download_url"] for a in release.get("assets", []) if "name" in a}
         if "manifest.json" not in assets:
-            raise InstallError(f"{repo}'s latest release has no manifest.json.")
+            raise InstallError(f"The release {release.get('tag_name')} has no manifest.json.")
         async with session.get(assets["manifest.json"]) as resp:
             if resp.status != 200:
                 raise InstallError(f"Downloading manifest.json failed: HTTP {resp.status}.")
@@ -356,39 +395,71 @@ class Builds:
             raise InstallError(f"manifest.json isn't valid JSON: {e}") from e
         return manifest, assets
 
+    @staticmethod
+    def _session() -> aiohttp.ClientSession:
+        timeout = aiohttp.ClientTimeout(total=None, sock_connect=30, sock_read=120)
+        return aiohttp.ClientSession(timeout=timeout, headers={"User-Agent": USER_AGENT})
+
+    def _on_disk(self, version: str) -> Release | None:
+        """A release that is still installed in full, with what players download"""
+        if not SAFE_NAME.match(version) or not (self.releases / version).is_dir():
+            return None
+        release = self.get(version)
+        if release is None or not (self.web / "data" / release.data["name"]).is_file():
+            return None
+        return release if (self.web / "builds" / version).is_dir() else None
+
+    async def _install_assets(self, session: aiohttp.ClientSession, manifest: dict, assets: dict[str, str]) -> Release:
+        """Download a release's files and install them"""
+        staging = self.staging / manifest["version"]
+        staging.mkdir(parents=True, exist_ok=True)
+        try:
+            (staging / "manifest.json").write_text(json.dumps(manifest))
+            have_data = (self.web / "data" / manifest["data"]["name"]).is_file()
+            for entry in [*manifest["client"], manifest["server"], manifest["data"]]:
+                name = entry["name"]
+                if name not in assets:
+                    raise InstallError(f"The release has no {name}, which its manifest lists.")
+                if entry is manifest["data"] and have_data:
+                    # Same data as an installed release (it is named by its hash): no need for 70 MB again
+                    if not (staging / name).exists():
+                        try:
+                            os.link(self.web / "data" / name, staging / name)
+                        except OSError:
+                            await asyncio.to_thread(shutil.copyfile, self.web / "data" / name, staging / name)
+                    continue
+                await self._download(session, assets[name], staging / name, entry)
+            return await self.install_folder(staging)
+        finally:
+            self.progress = ""
+            shutil.rmtree(staging, ignore_errors=True)
+
+    async def install_version(self, repo: str, wanted: str) -> Release:
+        """Install the release of `repo` that `wanted` names (see match_release), or reuse it if it's still on disk"""
+        # A whole version that is still here needs no network: the way back works while GitHub doesn't
+        if release := await asyncio.to_thread(self._on_disk, wanted.strip().removeprefix("v")):
+            return release
+        async with self._session() as session:
+            releases = await self._list(session, repo)
+            version = match_release(list(releases), wanted)
+            if version is None:
+                raise InstallError(f"{repo} has no release for {wanted!r}. Only commits that have a release work.")
+            if release := await asyncio.to_thread(self._on_disk, version):
+                return release
+            manifest, assets = await self._manifest(session, releases[version])
+            return await self._install_assets(session, manifest, assets)
+
     async def install_github(self, repo: str, force: bool = False) -> tuple[Release | None, str]:
         """
         Install the newest release of `repo` unless it is installed already (or `force`). Returns the release, or
         None when there was nothing to do, and a line for the bot owner
         """
-        timeout = aiohttp.ClientTimeout(total=None, sock_connect=30, sock_read=120)
-        async with aiohttp.ClientSession(timeout=timeout, headers={"User-Agent": USER_AGENT}) as session:
+        async with self._session() as session:
             manifest, assets = await self.latest(session, repo)
             version = manifest["version"]
             if not force and self.current is not None and self.current.version == version:
                 return None, f"Already on the newest release, {version}."
-            staging = self.staging / version
-            staging.mkdir(parents=True, exist_ok=True)
-            try:
-                (staging / "manifest.json").write_text(json.dumps(manifest))
-                have_data = (self.web / "data" / manifest["data"]["name"]).is_file()
-                for entry in [*manifest["client"], manifest["server"], manifest["data"]]:
-                    name = entry["name"]
-                    if name not in assets:
-                        raise InstallError(f"The release has no {name}, which its manifest lists.")
-                    if entry is manifest["data"] and have_data:
-                        # Same data as an installed release (it is named by its hash): no need for 70 MB again
-                        if not (staging / name).exists():
-                            try:
-                                os.link(self.web / "data" / name, staging / name)
-                            except OSError:
-                                await asyncio.to_thread(shutil.copyfile, self.web / "data" / name, staging / name)
-                        continue
-                    await self._download(session, assets[name], staging / name, entry)
-                release = await self.install_folder(staging)
-            finally:
-                self.progress = ""
-                shutil.rmtree(staging, ignore_errors=True)
+            release = await self._install_assets(session, manifest, assets)
         return release, f"Installed {version}."
 
     # ---- tidying

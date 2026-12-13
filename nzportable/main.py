@@ -20,6 +20,7 @@ import secrets
 import time
 from pathlib import Path
 
+import aiohttp
 import discord
 from aiohttp import web
 from redbot.core import Config, commands
@@ -106,6 +107,8 @@ class NZPortable(commands.Cog):
         self.pending: dict[int, tuple[str, float]] = {}
         self.invited_at: dict[int, float] = {}
         self.update_task: asyncio.Task | None = None
+        # One change of release at a time: an update that was already running mustn't undo the owner's pick
+        self.update_lock = asyncio.Lock()
         self.join_view = JoinView(self)
         self.play_view = PlayView(self)
 
@@ -466,9 +469,57 @@ class NZPortable(commands.Cog):
         if not repo:
             await ctx.send(f"Set the release repository first: `{ctx.clean_prefix}nzpset repo owner/name`.")
             return
-        async with ctx.typing():
+        async with ctx.typing(), self.update_lock:
             message = await self._update(repo, force)
         await ctx.send(message)
+
+    @nzpset.command(name="releases")
+    async def nzpset_releases(self, ctx: commands.Context):
+        """List the releases that can be installed with `[p]nzpset use`"""
+        repo = await self.config.repo()
+        try:
+            async with ctx.typing():
+                releases = await self.builds.list_github(repo)
+        except (InstallError, aiohttp.ClientError, TimeoutError) as e:
+            await ctx.send(f"Couldn't list the releases: {e or 'GitHub took too long to answer.'}")
+            return
+        if not releases:
+            await ctx.send(f"{repo} has no published release.")
+            return
+        current = self.builds.current
+        lines = [
+            f"{published}  {version}{'  (installed)' if current and current.version == version else ''}"
+            for version, published in releases
+        ]
+        await ctx.send(
+            box("\n".join(lines)) + f"Switch with `{ctx.clean_prefix}nzpset use <release>`. "
+            "The last part is the vril-engine commit, which works on its own too."
+        )
+
+    @nzpset.command(name="use")
+    async def nzpset_use(self, ctx: commands.Context, release: str):
+        """
+        Switch to a release, older or newer, and stay on it
+
+        Give a release from `[p]nzpset releases`, or the vril-engine commit it was built from. This turns automatic
+        updates off, since they would install the newest release again.
+        """
+        repo = await self.config.repo()
+        async with ctx.typing(), self.update_lock:
+            try:
+                picked = await self.builds.install_version(repo, release)
+            except (InstallError, aiohttp.ClientError, TimeoutError) as e:
+                await ctx.send(f"Couldn't switch: {e or 'GitHub took too long to answer.'}")
+                return
+            # Before the switch: if the bot stops in between, the next start mustn't update over the pick
+            await self.config.auto_update.set(False)
+            await self._switch(picked)
+        log.info("Switched to NZ:P release %s", picked.version)
+        await ctx.send(
+            f"New games now use {picked.version}. Games already running keep their version until they end.\n"
+            f"Automatic updates are off, so it stays. `{ctx.clean_prefix}nzpset autoupdate on` turns them back on and "
+            "installs the newest release."
+        )
 
     @nzpset.command(name="install")
     async def nzpset_install(self, ctx: commands.Context, folder: str):
@@ -477,7 +528,7 @@ class NZPortable(commands.Cog):
         if not (path / "manifest.json").is_file():
             await ctx.send("That folder has no manifest.json.")
             return
-        async with ctx.typing():
+        async with ctx.typing(), self.update_lock:
             try:
                 release = await self.builds.install_folder(path)
             except InstallError as e:
@@ -558,8 +609,9 @@ class NZPortable(commands.Cog):
     async def _update_loop(self) -> None:
         await self.bot.wait_until_red_ready()
         while True:
-            settings = await self.config.all()
-            if settings["auto_update"] and settings["repo"]:
-                message = await self._update(settings["repo"])
-                log.debug("NZ:P update check: %s", message)
+            async with self.update_lock:
+                settings = await self.config.all()
+                if settings["auto_update"] and settings["repo"]:
+                    message = await self._update(settings["repo"])
+                    log.debug("NZ:P update check: %s", message)
             await asyncio.sleep(settings["check_hours"] * 3600)

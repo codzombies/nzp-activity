@@ -36,6 +36,8 @@ NZ:P then shows up in the Activity menu. It opens only in servers, and only on d
 | `[p]nzpset status` | Shows the installed release, the running co-op games, and an install's progress |
 | `[p]nzpset repo owner/name` | Sets where releases come from (default `codzombies/nzp-activity`, for testing a fork) |
 | `[p]nzpset update [force]` | Installs the newest release now |
+| `[p]nzpset releases` | Lists the releases that can be installed (the newest 10 are kept) |
+| `[p]nzpset use <release>` | Switches to a release, such as an older one when the newest has a problem, and turns automatic updates off so it stays. Takes a release from the list or its vril-engine commit. `[p]nzpset autoupdate on` goes back to the newest |
 | `[p]nzpset autoupdate <on> [hours]` | Turns automatic updates on or off, and sets how often they run |
 | `[p]nzpset install <folder>` | Installs a release from a folder on the bot's machine: a `pipeline/build.sh` output |
 | `[p]nzpset servers <total> [per server]` | Sets how many co-op games may run at once (default 4, and 2 per Discord server) |
