@@ -13,8 +13,8 @@ NZ:P Activity runs Nazi Zombies: Portable (the nzp-team's Vril engine) as an Act
   - `stalls.py`: logs what blocked the bot's event loop during a co-op game.
   - `web/`: the lobby page and engine loader, which the cog copies into its data folder's `web/` (the hub's `web_dir`).
 - `port/`: the browser build of the engine.
-  - `Makefile.web` includes upstream's `Makefile.sdl`.
-  - `src/` holds C that replaces upstream files; `js/` holds Emscripten glue.
+  - `Makefile.web` includes upstream's `Makefile.sdl` in its web mode (`WEB=1`). Upstream's own web page (its `Makefile.web`, `source/platform/sdl/web/`) plays solo only and isn't used.
+  - `src/` holds C added to upstream's; `js/` holds Emscripten glue.
   - `patches/` holds upstream fixes, applied at build time.
   - `server/bindlocal.c` keeps the servers on 127.0.0.1.
 - `pipeline/`: builds a release (`build.sh`), and works out whether upstream changed (`upstream.py`).
@@ -33,7 +33,9 @@ Related checkouts sit next to this repo in the workspace, and are only ever read
 
 ## Things that bit before
 
-- **Asyncify:** the engine's main loop yields once per frame, in `web_music.c`'s `music_update`. `callMain` goes through `quit_` when main first yields; `pre.js` ignores that call while `Asyncify.currData` is set. Emscripten SDL's own Asyncify sleep must stay off (`SDL_EMSCRIPTEN_ASYNCIFY=0`).
+- **The main loop** is upstream's `emscripten_set_main_loop` (no Asyncify). Animation frames stop in a hidden tab, so `pre.js` switches the loop to a timer there (`nzp_set_hidden` in `web_glue.c`). Never resume it after the engine ended.
+- **Upstream's engine expects things from its own page** (`source/platform/sdl/web/launcher.js`): `Module.pointerLockWanted`, `onVrilQuit` and more. `pre.js` provides them, not `engine.js`: bots install new releases on their own, but the cog only when its owner updates it. When upstream changes `launcher.js` or an `EM_JS` in `source/platform/sdl/`, check `pre.js`.
+- **Upstream's `__EMSCRIPTEN__` blocks turn network play off.** `Makefile.web` adds `net_dgrm.c` back and builds `net_bsd.c` without that define.
 - **The connect handshake** waits without yielding, so the page sends that one request as a synchronous XHR (`net.js`, the `handshake` route in `bridge.py`). Everything else goes over the WebSocket.
 - **One address per player:** NetQuake drops a player's session when a new connect arrives from an IP it knows. So each relay binds its own 127.x.y.z (`bridge.py`, `_next_host`).
 - **`MAX_OSPATH` is 128.** Servers run with `-basedir .` from `runs/<port>/` because Red's data path is long.

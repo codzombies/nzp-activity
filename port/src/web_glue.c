@@ -9,37 +9,43 @@ of the License, or (at your option) any later version.
 See the GNU General Public License for more details.
 */
 // web_glue.c -- what the browser build adds around the unchanged SDL platform code.
-//
-// Upstream's main() in sys_sdl.c runs `while (sdl_running) { Host_Frame(); music_update(); }`, which would never
-// give the browser a turn. The browser build's music_update (web_music.c) ends by calling nzp_wait_frame, which
-// waits for the next animation frame. With -sASYNCIFY that wait unwinds to the browser, so upstream's loop runs as
-// it is: only main, music_update and nzp_wait_frame are instrumented.
 
 #include "nzportable_def.h"
+#include "platform/sdl/music.h"
 
-#include <SDL.h>
 #include <emscripten.h>
 
-// gl_vidsdl.c asks for a desktop OpenGL 2.1 compatibility context, which WebGL can't give. Makefile.web builds it
-// with SDL_GL_SetAttribute renamed to this, which drops the version and profile requests and passes the rest on.
-// What's left gets WebGL 1, which Emscripten's fixed-function emulation draws upstream's GL code with
-int nzp_SDL_GL_SetAttribute(SDL_GLattr attr, int value)
+void nzp_check_menu(void);
+
+// For the page (pre.js): whether the tab is hidden. Upstream's main loop runs on animation frames, which stop in a
+// hidden tab. That would freeze a co-op client until the server dropped it, so a hidden page ticks on a timer instead.
+// Pausing first drops the animation frame that is still waiting, and resuming starts the loop with the new timing
+EMSCRIPTEN_KEEPALIVE void nzp_set_hidden(int hidden)
 {
-	switch (attr) {
-	case SDL_GL_CONTEXT_MAJOR_VERSION:
-	case SDL_GL_CONTEXT_MINOR_VERSION:
-	case SDL_GL_CONTEXT_PROFILE_MASK:
-		return 0;
-	default:
-		return SDL_GL_SetAttribute(attr, value);
-	}
+	emscripten_pause_main_loop();
+	if (hidden)
+		emscripten_set_main_loop_timing(EM_TIMING_SETTIMEOUT, 50);
+	else
+		emscripten_set_main_loop_timing(EM_TIMING_RAF, 1);
+	emscripten_resume_main_loop();
 }
 
-// Module.nzpWaitFrame (pre.js) resolves on the next animation frame, or on a timer while the tab is hidden so a
-// co-op connection keeps answering the server
-EM_ASYNC_JS(void, nzp_wait_frame, (void), {
-	await Module.nzpWaitFrame();
-});
+// sys_sdl.c's emscripten_set_main_loop, renamed by Makefile.web: the same, and the page hears that the loop exists, so
+// it can call nzp_set_hidden from then on (and right away, if the engine started in a hidden tab)
+void nzp_set_main_loop(em_callback_func func, int fps, bool simulate_infinite_loop)
+{
+	emscripten_set_main_loop(func, fps, false);
+	EM_ASM({ Module.nzpOnMainLoop(); });
+	if (simulate_infinite_loop)
+		emscripten_exit_with_live_runtime();
+}
+
+// sys_sdl.c's music_update, renamed by Makefile.web: it runs after every frame
+void nzp_music_update(void)
+{
+	music_update();
+	nzp_check_menu();
+}
 
 // For the page: run console commands, like "disconnect" before going back to the lobby
 EMSCRIPTEN_KEEPALIVE void nzp_command(const char *text)
@@ -47,8 +53,6 @@ EMSCRIPTEN_KEEPALIVE void nzp_command(const char *text)
 	Cbuf_AddText((char *)text);
 	Cbuf_AddText("\n");
 }
-
-void Host_WriteConfiguration (void);
 
 // For the page: write config.cfg now. Upstream writes it only when the engine shuts down, and a page that closes or
 // reloads never gets there. The first frame runs the player's config.cfg: before that this would save the defaults
@@ -58,7 +62,7 @@ EMSCRIPTEN_KEEPALIVE void nzp_write_config(void)
 		Host_WriteConfiguration();
 }
 
-// Every frame (web_music.c): tell the page when the player leaves the menu or the console, which is where settings
+// Every frame: tell the page when the player leaves the menu or the console, which is where settings
 // change
 void nzp_check_menu(void)
 {

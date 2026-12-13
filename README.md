@@ -101,14 +101,13 @@ The workflow opens an issue named "Upstream sync is failing", or comments on the
 
 ### The port
 
-`port/Makefile.web` includes upstream's own `Makefile.sdl` and changes only what a browser needs:
+Upstream has a browser build of its own (since December 2026), with a WebGL renderer, but it plays solo only. `port/Makefile.web` includes upstream's `Makefile.sdl` in that web mode and changes only what the Activity needs:
 
-- **`src/net_ws.c`** replaces the UDP driver with the WebSocket bridge. `js/library_nzpnet.js` connects it to the page's `net.js`.
-- **`src/web_music.c`** plays music with an `<audio>` element. Emscripten's SDL2 has one audio device, and sound effects use it. Its `music_update`, which runs every frame, also gives the browser its turn (Asyncify).
-- **`src/web_glue.c`** drops the desktop OpenGL version request, so the GL 1 renderer runs on Emscripten's GL emulation. It also lets the page have `config.cfg` written, which upstream does only when the engine shuts down: the page saves it when the player leaves the menu or the console, and when the page is hidden or closes.
-- **`js/pre.js`** keeps a hidden tab's game ticking, and tells the page when the engine quits.
+- **`src/net_ws.c`** adds network play, which upstream leaves out of web builds. It is the UDP driver, over the WebSocket bridge. `js/library_nzpnet.js` connects it to the page's `net.js`.
+- **`src/web_glue.c`** keeps a hidden tab's game ticking, so a co-op player who switches away isn't dropped. It also lets the page have `config.cfg` written, which upstream does only when the engine shuts down: the page saves it when the player leaves the menu or the console, and when the page is hidden or closes.
+- **`js/pre.js`** does what upstream's own page does for the engine: it locks the mouse when the engine wants it, and passes on that the engine quit. It is part of each release, so a bot whose cog is older than the release still gets it.
 
-New upstream source files come along without changes here. The window icon that upstream's Makefile makes with ffmpeg is replaced by a blank one in both builds: a browser tab and a headless server have no window to put it on.
+New upstream source files come along without changes here. The window icon that upstream's Makefile makes with ffmpeg is replaced by a blank one in the server build: a headless server has no window to put it on.
 
 ### Patches, and what to tell upstream
 
