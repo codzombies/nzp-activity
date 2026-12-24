@@ -30,6 +30,10 @@ from .stalls import StallWatch
 log = logging.getLogger("red.nzportable.servers")
 
 MAX_PLAYERS = 4
+# Squad bots the host can add (sv_botcount). They take none of the MAX_PLAYERS places: the engine keeps 8 client slots
+# and gives bots the ones past the players' (SV_AddBot). A 5th bot would take a player's slot, where the player query
+# (netquake.py) crashes the server: a bot has no connection to read
+MAX_BOTS = 3
 GAMEMODES = ["Classic", "Grief", "Gun Game", "Hardcore", "Wild West", "Sticks & Stones", "Fever"]
 # sv_difficulty's values, in the engine's own order
 DIFFICULTIES = {0: "Normal", 1: "Easy", 2: "Hard", 3: "Nightmare"}
@@ -56,6 +60,7 @@ class CoopServer:
     map: str
     gamemode: int
     difficulty: int
+    bots: int
     host_id: int
     host_name: str
     process: asyncio.subprocess.Process
@@ -86,6 +91,7 @@ class CoopServer:
             "difficulty": DIFFICULTIES[self.difficulty],
             "players": info.players if info else len(self.relays),
             "max": MAX_PLAYERS,
+            "bots": self.bots,
             "names": info.names if info else [],
             "host": self.host_name,
             "host_id": str(self.host_id),
@@ -186,6 +192,7 @@ class Servers:
         map_name: str,
         gamemode: int,
         difficulty: int,
+        bots: int,
         host_id: int,
         host_name: str,
     ) -> CoopServer:
@@ -204,7 +211,17 @@ class Servers:
             raise ServerError(f"This server already has {self.guild_limit} co-op games running. Join one of those.")
         task = asyncio.create_task(
             self._start(
-                room_id, guild_id, channel_id, release, game_dir, map_name, gamemode, difficulty, host_id, host_name
+                room_id,
+                guild_id,
+                channel_id,
+                release,
+                game_dir,
+                map_name,
+                gamemode,
+                difficulty,
+                bots,
+                host_id,
+                host_name,
             )
         )
         self.starting[room_id] = task
@@ -229,6 +246,7 @@ class Servers:
         map_name: str,
         gamemode: int,
         difficulty: int,
+        bots: int,
         host_id: int,
         host_name: str,
     ) -> CoopServer:
@@ -257,6 +275,8 @@ class Servers:
                 "+sv_gameover_quit", "1",
                 "+sv_gamemode", str(gamemode),
                 "+sv_difficulty", str(difficulty),
+                # They join 3 seconds after the first player spawns (QuakeC's Bot_AddStartingSquad)
+                "+sv_botcount", str(bots),
                 "+map", map_name,
             ]  # fmt: skip
             logfile = (folder / "server.log").open("wb")
@@ -284,6 +304,7 @@ class Servers:
             map=map_name,
             gamemode=gamemode,
             difficulty=difficulty,
+            bots=bots,
             host_id=host_id,
             host_name=host_name,
             process=process,

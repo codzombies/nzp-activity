@@ -57,7 +57,9 @@ All co-op traffic passes through the bot, so a cog that blocks the bot freezes e
 
 ### How co-op works
 
-Each voice channel's Activity window is one room. One player there picks a map, mode and difficulty and presses **Host co-op**. The cog then starts an NZ:P dedicated server for that room. Everyone else in the voice channel sees the game in the lobby and presses **Join game**, up to 4 players. The server stops on its own once nobody has been connected for 2 minutes. The host or a mod can end the game early from the lobby.
+Each voice channel's Activity window is one room. One player there picks a map, mode, difficulty and up to 3 bots, and presses **Host co-op**. The cog then starts an NZ:P dedicated server for that room. Everyone else in the voice channel sees the game in the lobby and presses **Join game**, up to 4 players. The server stops on its own once nobody has been connected for 2 minutes. The host or a mod can end the game early from the lobby.
+
+Bots are NZ:P's own (since its December 2026 update), with random names, skill and play styles. They join a few seconds after the first player and take none of the 4 places. Releases from before that update ignore the setting. In solo play, the game's own menu has them under Game Settings.
 
 Browsers can't send UDP, and Discord Activities block WebRTC. So the browser engine sends each game packet as one binary WebSocket message to the bot, which passes it on as UDP to the server on `127.0.0.1`:
 

@@ -21,13 +21,13 @@ NZ:P Activity runs Nazi Zombies: Portable (the nzp-team's Vril engine) as an Act
 - `.github/workflows/sync.yml`: runs the pipeline every 3 hours and publishes GitHub releases.
 - `tests/`: a browser test harness (see Testing).
 
-Related checkouts sit next to this repo in the workspace, and are only ever read: `vril-engine`, `quakec`, `assets`, `activityhub` (its `REFERENCE.md` and `DEVELOPERS.md` define the hub API). The user's Red checkout is `~/Documents/GitHub/Red-DiscordBot`.
+Related checkouts are in `~/Documents/GitHub/nzp-team/`, and are only ever read: `vril-engine`, `quakec`, `assets`, `activityhub` (a plain copy, not a git checkout; its `REFERENCE.md` and `DEVELOPERS.md` define the hub API). They are often behind upstream, so clone what a release was built from into the scratchpad before reading code to explain its behaviour. The user's Red checkout is `~/Documents/GitHub/Red-DiscordBot`.
 
 ## Rules
 
-- **Python 3.11.** Red runs on `<3.12`, and `info.json` requires 3.11. Use no 3.12+ syntax, such as a nested same-quote f-string `f"{d["k"]}"`. Check with `ruff check --target-version py311 --line-length 120 --select E,F,W,B,UP` and `ruff format --line-length 120`.
+- **Python 3.11.** Red runs on `<3.12`, and `info.json` requires 3.11. Use no 3.12+ syntax, such as a nested same-quote f-string `f"{d["k"]}"`. Check with `ruff check --target-version py311 --line-length 120 --select E,F,W,B,UP nzportable` and `ruff format --line-length 120 nzportable`. ruff isn't installed here: `docker run --rm -u $(id -u):$(id -g) -v "$PWD:/r" -w /r ghcr.io/astral-sh/ruff:latest <the arguments> --no-cache`.
 - **Use only ActivityHub's documented API:** `activityhub_game()`, `ctx`, actions, raw routes, `hub.launch()` and the page's `hub`. Its private methods change without notice.
-- **Never patch upstream in place.** Change `port/` (new files, or per-object `-D` renames in `Makefile.web`) or add a patch to `port/patches/`. Keep patches small and upstream-shaped: for networked player fields, follow upstream's `sbeed_network_rebase` branch (its `cl` names and `SU_` bits), so a patch can be dropped once upstream merges theirs. Explain each patch in its header and in the README's "Patches" section.
+- **Never patch upstream in place.** Change `port/` (new files, or per-object `-D` renames in `Makefile.web`) or add a patch to `port/patches/`. Keep patches small and upstream-shaped, so a patch can be dropped once upstream fixes the same thing. Look for a fix on upstream's branches first. Explain each patch in its header and in the README's "Patches" section.
 - The build scripts copy the engine checkout inside Docker and apply the patches to the copy. Don't build in the checkout itself: Docker leaves root-owned files there.
 - Ask before pushing, publishing a release or running the workflow.
 
@@ -35,12 +35,13 @@ Related checkouts sit next to this repo in the workspace, and are only ever read
 
 - **The main loop** is upstream's `emscripten_set_main_loop` (no Asyncify). Animation frames stop in a hidden tab, so `pre.js` switches the loop to a timer there (`nzp_set_hidden` in `web_glue.c`). Never resume it after the engine ended.
 - **Upstream's engine expects things from its own page** (`source/platform/sdl/web/launcher.js`): `Module.pointerLockWanted`, `onVrilQuit` and more. `pre.js` provides them, not `engine.js`: bots install new releases on their own, but the cog only when its owner updates it. When upstream changes `launcher.js` or an `EM_JS` in `source/platform/sdl/`, check `pre.js`.
-- **Upstream's `__EMSCRIPTEN__` blocks turn network play off.** `Makefile.web` adds `net_dgrm.c` back and builds `net_bsd.c` without that define.
+- **Upstream's `__EMSCRIPTEN__` blocks turn network play off.** `Makefile.web` adds `net_dgrm.c` back and builds `net_bsd.c` without that define. When `net_dgrm.c` starts calling something web builds leave out, the link fails with an undefined symbol: give it a stand-in in `net_ws.c`, as `NET_RoomAnswerQuery` (upstream's LAN rooms) has.
 - **The connect handshake** waits without yielding, so the page sends that one request as a synchronous XHR (`net.js`, the `handshake` route in `bridge.py`). Everything else goes over the WebSocket.
 - **One address per player:** NetQuake drops a player's session when a new connect arrives from an IP it knows. So each relay binds its own 127.x.y.z (`bridge.py`, `_next_host`).
 - **`MAX_OSPATH` is 128.** Servers run with `-basedir .` from `runs/<port>/` because Red's data path is long.
 - **Connecting from the main menu crashes:** `connect` leaves the menu drawing while the map loads, and the textures were just reset. Join with `nzp_join` (`net_ws.c`), never `+connect`.
 - **Engine code that checks `sv.active` means "this machine runs the server".** Every browser player is a client of the dedicated server, so such checks fail for everyone in co-op. The same goes for `sv_player` and `sv.time`, which client code must not read. Look for them first when something works solo but not in co-op.
+- **Bots are clients without a connection** (`client->fake`, `netconnection` is NULL). The cog sets `sv_botcount`, and QuakeC adds them 3 seconds after the first player spawns. The engine keeps 8 client slots and gives bots the ones past `-dedicated 4` first, so up to 4 bots take no player's place. A 5th would, and the cog's own player query (`CCREQ_PLAYER_INFO`) then crashes the server. So raise `MAX_BOTS` past 4 only with a fix for that query in `net_dgrm.c`. Queries never count bots.
 - **`quit` only works from the engine's console.** The page reloads itself to leave a game instead (`lobby.js`).
 - **Ghost players:** a dedicated server keeps a silent player for `net_messagetimeout` seconds (servers start with 20). The bridge ends that sooner: when a relay ends, `Relay.goodbye` sends the `clc_disconnect` datagram the engine sends on quitting. A page that stays open after its player left voice still sends, so `on_voice_state_update` ends that player's relay (close code 4002).
 - **Quake's command parser splits on `:`,** so the page passes `-port P` and connects to the bare host `coop`.
@@ -59,7 +60,7 @@ The usual cause: upstream changed code that a patch touches, and the Build step 
    `grep -nE 'sv\.time|sv_player' source/cl_*.c source/view.c source/input.c source/render/*.c source/menu/*.c source/snd*.c`
    Look at new `sv.active`, `sv.edicts` and `svs.` uses in client code too. Check QuakeC as well: patch 0005 hooks the console command that ends a game over (`Do_Restart` in `game_over.qc`), and it still applies when QuakeC switches to another one, but then does nothing.
 5. Write the patch back as its header (up to `---`) plus the diff, and apply the whole series to a clean checkout of the commit. The other patches can stay as they are if they apply with offsets. Update the header and the README's "Patches" if what the patch does changed.
-6. Run `pipeline/build.sh`, then the browser tests (see Testing). Also play what the update changed: host a new map, fire, aim, throw a grenade, open the scoreboard (Tab), and stand still until the game ends and restarts.
+6. Run `pipeline/build.sh`, then the browser tests (see Testing). Also play what the update changed: host a new map, fire, aim, throw a grenade, open the scoreboard (Tab), and stand still until the game over sends everyone back to the lobby.
 7. Ask before pushing. A push to `main` that changes `port/`, `pipeline/` or `sync.yml` starts the workflow, which publishes a release that bots install on their own. Other files, like this one, don't start it.
 
 ## Building
@@ -77,7 +78,8 @@ For a debug client, run `emmake make -f port/Makefile.web BUILD=build/webdbg WEB
 `tests/serve.py` stands in for ActivityHub's web server. It serves the lobby with a fake `activityhub` module (`tests/fakehub.js`), passes actions and raw routes to the real cog, and installs a release folder. With `REAL_RED=1` it loads the cog into a real `Red` bot (Red's Config and commands, without logging in to Discord). Without it, it uses the small stand-in in `tests/redbot/`.
 
 ```sh
-python3.11 -m venv /tmp/red311 && /tmp/red311/bin/pip install -e ~/Documents/GitHub/Red-DiscordBot
+git clone --depth 1 file://$HOME/Documents/GitHub/Red-DiscordBot /tmp/red-src   # pip writes into the folder it installs from
+python3.11 -m venv /tmp/red311 && /tmp/red311/bin/pip install /tmp/red-src
 REAL_RED=1 /tmp/red311/bin/python -I tests/serve.py /tmp/release 8770
 ```
 
@@ -92,6 +94,8 @@ docker run --rm --network host -u $(id -u):$(id -g) -e HOME=/tmp -e npm_config_c
 - `lobby.mjs`: Alice hosts in room vc1 and Bob joins from the lobby, so two players are in one game. Carol, in another room, gets her own host form.
 - `pause.mjs`: a co-op player opens the pause menu, goes into Options and back, resumes, then leaves with LEAVE GAME and lands in the lobby.
 - `revive.mjs`: zombies down Alice and Bob revives her, Carol joins mid-round and must spectate, then everyone goes down and the game over sends all three to the lobby. It needs cheats on the server (`set_player_pos`): after `serve.py` installs the release, rename its `server/nzportable` to `nzportable.bin` and put a script there that runs `exec "$(dirname "$0")/nzportable.bin" "$@" +sv_cheats 1`. `god` doesn't protect a co-op player, so both wait in the void instead: Bob with `noclip`, Alice falling, which downs her.
+  Run it alone: on a busy machine it can finish without ever reaching the revive, so check that the scoreboard counts one.
+- `bots.mjs`: Alice hosts with 3 bots, then Bob, Carol and Dave fill the 4 player places, then Alice leaves. It checks its own results and exits with 1 when one is wrong. To see a squad lose quickly, use the same wrapper script as `revive.mjs` with `+sv_startround 25` in place of the cheats.
 - `voiceleave.mjs`: Bob leaves the voice channel (`POST /debug/leave-voice`) with his page still open; the server must drop him right away and his page say why.
 - `invite.mjs`: an invited player joins from another room. It also checks the refusals (bad map, no invite, a non-host ending the game) and what players see when a game ends.
 
@@ -100,7 +104,7 @@ Open the screenshots with the Read tool. A test only passes when the screenshots
 Before trusting a result:
 
 - **Check which build ran:** the server's log shows `builds/<your version>/` for each engine load. `serve.py` turns the cog's auto-update off, or it would switch to the latest *published* release mid-test. With `REAL_RED=1` the installed release persists in `tests/redbot-data`, and the release folder is then ignored.
-- **Use a fresh `NZP_HARNESS_DATA` folder** (stand-in only), and `NZP_URL` for another port, to keep runs apart. The stand-in needs only `aiohttp` and `discord.py` in a Python 3.11 venv, which is enough when no Python changed.
+- **Use a fresh `NZP_HARNESS_DATA` folder** (stand-in only), and `NZP_URL` for another port, to keep runs apart. Runs kept apart like this can go at the same time, about six browser pages in all on this 16-thread machine. The stand-in needs only `aiohttp` and `discord.py` in a Python 3.11 venv, which is enough when no Python changed.
 - **Compare with the last good release** before calling something a regression: `gh release download <tag> -D <folder>` gives a folder `serve.py` can run.
 - **Normal in the screenshots:** a player who joins mid-round (Bob) sees GAME OVER and the scoreboard until they spawn, and the ammo and grenade HUD fades out. In `pause.mjs`, `/state` can still list Bob right after he leaves.
 

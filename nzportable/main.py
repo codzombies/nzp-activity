@@ -30,7 +30,7 @@ from redbot.core.utils.chat_formatting import box
 
 from .bridge import LEFT_VOICE, Relay, first_text
 from .builds import Builds, InstallError
-from .servers import DIFFICULTIES, GAMEMODES, MAX_PLAYERS, CoopServer, ServerError, Servers
+from .servers import DIFFICULTIES, GAMEMODES, MAX_BOTS, MAX_PLAYERS, CoopServer, ServerError, Servers
 
 log = logging.getLogger("red.nzportable")
 
@@ -212,6 +212,7 @@ class NZPortable(commands.Cog):
             "maps": release.maps,
             "gamemodes": GAMEMODES,
             "difficulties": [{"value": k, "name": v} for k, v in DIFFICULTIES.items()],
+            "max_bots": MAX_BOTS,
             "room": room.view(self._titles(room.release)) if room else None,
             "invite": invite.view(self._titles(invite.release)) | {"id": invite.room_id} if invite else None,
             "name": _player_name(ctx),
@@ -230,6 +231,9 @@ class NZPortable(commands.Cog):
             return {"error": "Pick one of the game modes in the list."}
         if not isinstance(difficulty, int) or difficulty not in DIFFICULTIES:
             return {"error": "Pick one of the difficulties in the list."}
+        bots = data.get("bots", 0)
+        if not isinstance(bots, int) or not 0 <= bots <= MAX_BOTS:
+            return {"error": f"Pick 0 to {MAX_BOTS} bots."}
         try:
             server = await self.servers.host(
                 room_id=ctx.room_id,
@@ -240,6 +244,7 @@ class NZPortable(commands.Cog):
                 map_name=map_name,
                 gamemode=gamemode,
                 difficulty=difficulty,
+                bots=bots,
                 host_id=ctx.author.id,
                 host_name=_player_name(ctx),
             )
@@ -396,10 +401,10 @@ class NZPortable(commands.Cog):
         lines = [f"{ctx.author.mention} invites you to play."]
         if server is not None:
             state = server.view(self._titles(server.release))
-            players = state["players"]
-            lines.append(
-                f"**{state['title']}** · {state['gamemode']} · {state['difficulty']} · {players}/{state['max']} players"
-            )
+            players = f"{state['players']}/{state['max']} players"
+            if state["bots"]:
+                players += f" + {state['bots']} bot{'s' if state['bots'] > 1 else ''}"
+            lines.append(f"**{state['title']}** · {state['gamemode']} · {state['difficulty']} · {players}")
             lines.append("Press **Join game** to jump in, or join the voice channel to play and talk together.")
         else:
             lines.append(f"Join {voice.mention} and open the Activity there to play together.")

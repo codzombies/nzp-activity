@@ -39,6 +39,7 @@ function fillHostForm(s) {
   if (s.maps.some((m) => m.name === "ndu")) map.value = "ndu";
   s.gamemodes.forEach((name, i) => option($("host-mode"), i, name));
   for (const d of s.difficulties) option($("host-difficulty"), d.value, d.name);
+  for (let n = 0; n <= s.max_bots; n++) option($("host-bots"), n, n ? `${n} bot${n > 1 ? "s" : ""}` : "None");
 }
 
 function describe(game) {
@@ -47,7 +48,8 @@ function describe(game) {
 
 function players(game) {
   const names = game.names.length ? `: ${game.names.join(", ")}` : "";
-  return `${game.players}/${game.max} players${names}`;
+  const bots = game.bots ? ` + ${game.bots} bot${game.bots > 1 ? "s" : ""}` : "";
+  return `${game.players}/${game.max} players${bots}${names}`;
 }
 
 function render() {
@@ -242,6 +244,7 @@ async function hostCoop(event) {
       map: $("host-map").value,
       gamemode: Number($("host-mode").value),
       difficulty: Number($("host-difficulty").value),
+      bots: Number($("host-bots").value),
     });
     status.room = result.room;
   } catch (e) {
