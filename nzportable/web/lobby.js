@@ -164,7 +164,7 @@ async function backToLobby(net) {
   }
 }
 
-// The pause menu's END GAME disconnects inside the engine, which then shows its own main menu: a co-op player has
+// The pause menu's LEAVE GAME disconnects inside the engine, which then shows its own main menu: a co-op player has
 // left the game. A reconnect keeps the client connected, so only a real disconnect counts
 function watchCoopExit(engine, net) {
   let joined = false;

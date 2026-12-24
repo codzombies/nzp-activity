@@ -1,0 +1,56 @@
+From: NZ:P Activity <noreply@example.invalid>
+Subject: [PATCH] Dedicated server: quit after a game over when asked
+
+sv_gameover_quit 1 makes a dedicated server quit, instead of restarting the
+map, when the game-over sequence ends, so whoever runs it can send the players
+back to a lobby. QuakeC ends that sequence with the end_match command. The
+restart for an empty server uses restart, and is unchanged.
+---
+diff --git a/source/host_cmd.c b/source/host_cmd.c
+index d10043f..9d4a778 100644
+--- a/source/host_cmd.c
++++ b/source/host_cmd.c
+@@ -326,11 +326,23 @@ void Host_Changelevel_f (void)
+ 	SV_SpawnServer (level);
+ }
+ 
++extern cvar_t sv_gameover_quit;
++
+ static void Host_EndMatch_f (void)
+ {
+ 	if (cmd_source != src_command || !sv.active)
+ 		return;
+ 
++	// A dedicated server can end with its game instead of starting another, so whoever runs it can send the
++	// players back to a lobby
++	if (cls.state == ca_dedicated && sv_gameover_quit.value)
++	{
++		Sys_Printf ("Game over: quitting (sv_gameover_quit)\n");
++		Host_ShutdownServer (false);
++		Sys_Quit ();
++		return;
++	}
++
+ #ifdef MENU_COOPERATIVE
+ 	if (NET_RoomReturnToLobby ())
+ 		return;
+diff --git a/source/sv_main.c b/source/sv_main.c
+index ba88968..49e749b 100644
+--- a/source/sv_main.c
++++ b/source/sv_main.c
+@@ -46,6 +46,7 @@ cvar_t  sv_gameconfig = {"sv_gameconfig", "", true};
+ cvar_t 	sv_spoofmonth = {"sv_spoofmonth", "0", true};
+ 
+ cvar_t 	pathfind_test_exit = {"pathfind_test_exit", "0"};
++cvar_t 	sv_gameover_quit = {"sv_gameover_quit", "0"};
+ 
+ /*
+ ===============
+@@ -90,6 +91,7 @@ void SV_Init (void)
+ 	Cvar_RegisterVariable (&sv_spoofmonth);
+ 
+ 	Cvar_RegisterVariable (&pathfind_test_exit);
++	Cvar_RegisterVariable (&sv_gameover_quit);
+ 	Cmd_AddCommand ("pathfind_test", Test_Pathfind_Command);
+ 	
+ 	Cvar_SetValue("sv_maxai", MAX_AI_COUNT);

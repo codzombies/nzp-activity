@@ -40,7 +40,7 @@ Related checkouts sit next to this repo in the workspace, and are only ever read
 - **One address per player:** NetQuake drops a player's session when a new connect arrives from an IP it knows. So each relay binds its own 127.x.y.z (`bridge.py`, `_next_host`).
 - **`MAX_OSPATH` is 128.** Servers run with `-basedir .` from `runs/<port>/` because Red's data path is long.
 - **Connecting from the main menu crashes:** `connect` leaves the menu drawing while the map loads, and the textures were just reset. Join with `nzp_join` (`net_ws.c`), never `+connect`.
-- **Engine code that checks `sv.active` means "this machine runs the server".** Every browser player is a client of the dedicated server, so such checks fail for everyone in co-op (patches 0002 and 0003). Look for them first when something works solo but not in co-op.
+- **Engine code that checks `sv.active` means "this machine runs the server".** Every browser player is a client of the dedicated server, so such checks fail for everyone in co-op. The same goes for `sv_player` and `sv.time`, which client code must not read. Look for them first when something works solo but not in co-op.
 - **`quit` only works from the engine's console.** The page reloads itself to leave a game instead (`lobby.js`).
 - **Ghost players:** a dedicated server keeps a silent player for `net_messagetimeout` seconds (servers start with 20). The bridge ends that sooner: when a relay ends, `Relay.goodbye` sends the `clc_disconnect` datagram the engine sends on quitting. A page that stays open after its player left voice still sends, so `on_voice_state_update` ends that player's relay (close code 4002).
 - **Quake's command parser splits on `:`,** so the page passes `-port P` and connects to the bare host `coop`.
@@ -55,9 +55,9 @@ The usual cause: upstream changed code that a patch touches, and the Build step 
 1. `gh run list`, then `gh run view <id> --log`. The "Check upstream" step prints the exact commit and release files. The last good commit ends the newest release's tag.
 2. Clone `nzp-team/vril-engine` in full into the scratchpad (3-way merges need the old blobs, and the sibling checkout may be behind). Read `git diff <last good> <new> -- source` before touching the patch: an update can also bring a new protocol, new client code or client-side files.
 3. The build stops at the first patch that fails, so check every one. Commit the patches before the broken one in the clone, then `git apply -3` that patch. Keep upstream's side of each conflict, then redo only what the patch is for. Drop a hunk when upstream's rewrite no longer needs it.
-4. A patch that applies isn't enough. New upstream code can have the bug that patch 0002 fixes, so this must find nothing in the patched tree:
+4. A patch that applies isn't enough. New client code can read the server's memory, which a co-op client doesn't have, so this must find nothing in the patched tree:
    `grep -nE 'sv\.time|sv_player' source/cl_*.c source/view.c source/input.c source/render/*.c source/menu/*.c source/snd*.c`
-   Look at new `sv.active`, `sv.edicts` and `svs.` uses in client code too.
+   Look at new `sv.active`, `sv.edicts` and `svs.` uses in client code too. Check QuakeC as well: patch 0005 hooks the console command that ends a game over (`Do_Restart` in `game_over.qc`), and it still applies when QuakeC switches to another one, but then does nothing.
 5. Write the patch back as its header (up to `---`) plus the diff, and apply the whole series to a clean checkout of the commit. The other patches can stay as they are if they apply with offsets. Update the header and the README's "Patches" if what the patch does changed.
 6. Run `pipeline/build.sh`, then the browser tests (see Testing). Also play what the update changed: host a new map, fire, aim, throw a grenade, open the scoreboard (Tab), and stand still until the game ends and restarts.
 7. Ask before pushing. A push to `main` that changes `port/`, `pipeline/` or `sync.yml` starts the workflow, which publishes a release that bots install on their own. Other files, like this one, don't start it.
@@ -90,7 +90,7 @@ docker run --rm --network host -u $(id -u):$(id -g) -e HOME=/tmp -e npm_config_c
 ```
 
 - `lobby.mjs`: Alice hosts in room vc1 and Bob joins from the lobby, so two players are in one game. Carol, in another room, gets her own host form.
-- `pause.mjs`: a co-op player opens the pause menu, goes into Options and back, resumes, then leaves with END GAME and lands in the lobby.
+- `pause.mjs`: a co-op player opens the pause menu, goes into Options and back, resumes, then leaves with LEAVE GAME and lands in the lobby.
 - `revive.mjs`: zombies down Alice and Bob revives her, Carol joins mid-round and must spectate, then everyone goes down and the game over sends all three to the lobby. It needs cheats on the server (`set_player_pos`): after `serve.py` installs the release, rename its `server/nzportable` to `nzportable.bin` and put a script there that runs `exec "$(dirname "$0")/nzportable.bin" "$@" +sv_cheats 1`. `god` doesn't protect a co-op player, so both wait in the void instead: Bob with `noclip`, Alice falling, which downs her.
 - `voiceleave.mjs`: Bob leaves the voice channel (`POST /debug/leave-voice`) with his page still open; the server must drop him right away and his page say why.
 - `invite.mjs`: an invited player joins from another room. It also checks the refusals (bad map, no invite, a non-host ending the game) and what players see when a game ends.

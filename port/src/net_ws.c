@@ -23,6 +23,7 @@ See the GNU General Public License for more details.
 // Built from the vril-engine folder, with its -Isource
 #include "nzportable_def.h"
 #include "platform/sdl/net_udp.h"
+#include "coop_room.h"
 
 #include <emscripten.h>
 #include <netinet/in.h>
@@ -123,6 +124,18 @@ int UDP_Read (int socket, byte *buf, int len, struct qsockaddr *addr)
 		return 0;
 	WS_FillAddress(addr, port);
 	return ret;
+}
+
+// net_dgrm.c offers upstream's LAN co-op rooms to whoever searches for them. Web builds leave those rooms out
+// (MENU_COOPERATIVE in menu_defs.h), and a browser never listens, so there is nothing to answer
+qboolean NET_RoomAnswerQuery (net_landriver_t *driver, int socket, const byte *data, int size, struct qsockaddr *address)
+{
+	(void)driver;
+	(void)socket;
+	(void)data;
+	(void)size;
+	(void)address;
+	return false;
 }
 
 // No LAN to search from a browser

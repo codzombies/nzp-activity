@@ -1,6 +1,6 @@
 import { chromium } from "playwright";
 // Run with Playwright (see CLAUDE.md). A co-op player opens the pause menu, goes into Options and back, resumes,
-// then leaves with END GAME and lands back in the lobby while the game goes on for the host.
+// then leaves with LEAVE GAME and lands back in the lobby while the game goes on for the host.
 const root = process.env.NZP_URL || "http://127.0.0.1:8770";
 const OUT = process.env.OUT || ".";
 const base = `${root}/games/nzportable/`;
@@ -29,12 +29,12 @@ await bob.click("#room-join");
 await bob.waitForTimeout(25000);
 
 await key(bob, "Escape");
-await shot(bob, "pause-1-menu"); // PAUSED, RESTART LEVEL greyed out
+await shot(bob, "pause-1-menu"); // GAME MENU, without RESTART LEVEL
 await key(bob, "ArrowDown");
 await key(bob, "Enter");
 await shot(bob, "pause-2-options");
 await key(bob, "Escape");
-await shot(bob, "pause-3-back"); // PAUSED again
+await shot(bob, "pause-3-back"); // GAME MENU again
 await key(bob, "Escape");
 await bob.keyboard.down("w"); await bob.waitForTimeout(800); await bob.keyboard.up("w");
 await shot(bob, "pause-4-resumed");
