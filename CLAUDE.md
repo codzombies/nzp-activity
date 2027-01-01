@@ -93,8 +93,8 @@ docker run --rm --network host -u $(id -u):$(id -g) -e HOME=/tmp -e npm_config_c
 
 - `lobby.mjs`: Alice hosts in room vc1 and Bob joins from the lobby, so two players are in one game. Carol, in another room, gets her own host form.
 - `pause.mjs`: a co-op player opens the pause menu, goes into Options and back, resumes, then leaves with LEAVE GAME and lands in the lobby.
-- `revive.mjs`: zombies down Alice and Bob revives her, Carol joins mid-round and must spectate, then everyone goes down and the game over sends all three to the lobby. It needs cheats on the server (`set_player_pos`): after `serve.py` installs the release, rename its `server/nzportable` to `nzportable.bin` and put a script there that runs `exec "$(dirname "$0")/nzportable.bin" "$@" +sv_cheats 1`. `god` doesn't protect a co-op player, so both wait in the void instead: Bob with `noclip`, Alice falling, which downs her.
-  Run it alone: on a busy machine it can finish without ever reaching the revive, so check that the scoreboard counts one.
+- `revive.mjs`: Alice downs herself with her own grenade and Bob revives her, Carol joins mid-round and must spectate, then the one zombie downs everyone and the game over sends all three to the lobby. It needs cheats on the server (`set_player_pos`): after `serve.py` installs the release, rename its `server/nzportable` to `nzportable.bin` and put a script there that runs `exec "$(dirname "$0")/nzportable.bin" "$@" +sv_cheats 1 +sv_maxai 1`.
+  Run it alone: on a busy machine the zombie can arrive before the revive is done, so check that `revive-5-score` counts one.
 - `bots.mjs`: Alice hosts with 3 bots, then Bob, Carol and Dave fill the 4 player places, then Alice leaves. It checks its own results and exits with 1 when one is wrong. To see a squad lose quickly, use the same wrapper script as `revive.mjs` with `+sv_startround 25` in place of the cheats.
 - `voiceleave.mjs`: Bob leaves the voice channel (`POST /debug/leave-voice`) with his page still open; the server must drop him right away and his page say why.
 - `invite.mjs`: an invited player joins from another room. It also checks the refusals (bad map, no invite, a non-host ending the game) and what players see when a game ends.
@@ -104,7 +104,7 @@ Open the screenshots with the Read tool. A test only passes when the screenshots
 Before trusting a result:
 
 - **Check which build ran:** the server's log shows `builds/<your version>/` for each engine load. `serve.py` turns the cog's auto-update off, or it would switch to the latest *published* release mid-test. With `REAL_RED=1` the installed release persists in `tests/redbot-data`, and the release folder is then ignored.
-- **Use a fresh `NZP_HARNESS_DATA` folder** (stand-in only), and `NZP_URL` for another port, to keep runs apart. Runs kept apart like this can go at the same time, about six browser pages in all on this 16-thread machine. The stand-in needs only `aiohttp` and `discord.py` in a Python 3.11 venv, which is enough when no Python changed.
+- **Use a fresh `NZP_HARNESS_DATA` folder** (stand-in only), and `NZP_URL` for another port, to keep runs apart. Runs kept apart like this can go at the same time, about six browser pages in all on this 16-thread machine. Don't host in two of them at the same moment: both can pick the same game port, and their players then mix. The stand-in needs only `aiohttp` and `discord.py` in a Python 3.11 venv, which is enough when no Python changed.
 - **Compare with the last good release** before calling something a regression: `gh release download <tag> -D <folder>` gives a folder `serve.py` can run.
 - **Normal in the screenshots:** a player who joins mid-round (Bob) sees GAME OVER and the scoreboard until they spawn, and the ammo and grenade HUD fades out. In `pause.mjs`, `/state` can still list Bob right after he leaves.
 

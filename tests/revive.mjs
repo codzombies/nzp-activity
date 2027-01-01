@@ -1,9 +1,9 @@
 import { chromium } from "playwright";
 // Run with Playwright (see CLAUDE.md), against co-op servers with cheats on: the installed release's server/nzportable
 // replaced by a script that runs the real binary with "$@" +sv_cheats 1 +sv_maxai 1. Alice hosts ndu and Bob joins.
-// Both stand at the first spawn point, Bob facing Alice, until the one zombie downs her and Bob revives her. Carol
-// joins mid-round and must spectate, not hang outside the map. Then everyone goes down, and the game over sends
-// everyone back to the lobby.
+// Before the first zombie reaches them, Alice downs herself with her own grenade (it never hurts teammates) and Bob
+// revives her: revive-5-score must count 1 down for Alice and 1 revive for Bob. Carol joins mid-round and must
+// spectate, not hang outside the map. Then the one zombie gets everyone, and the game over sends them to the lobby.
 const root = process.env.NZP_URL || "http://127.0.0.1:8770";
 const OUT = process.env.OUT || ".";
 const base = `${root}/games/nzportable/`;
@@ -42,42 +42,46 @@ const state = async () => JSON.stringify(await (await fetch(`${root}/state`)).js
 const alice = await open("Alice", 1, "vc1");
 await alice.waitForSelector("#host:not([hidden])", { timeout: 15000 });
 await alice.click("#host button[type=submit]");
+const inGame = (p) => p.waitForFunction(() => window.hubStatus, null, { timeout: 60000 });
 const bob = await open("Bob", 2, "vc1");
 await bob.waitForSelector("#room-running:not([hidden])", { timeout: 60000 });
 await bob.click("#room-join");
-await alice.waitForTimeout(30000);
+await Promise.all([inGame(alice), inGame(bob)]);
+await bob.waitForTimeout(12000);
 await shot(alice, "revive-1-alice");
 await shot(bob, "revive-1-bob"); // Bob is in the game, not on GAME OVER
 
-// god mode doesn't protect a co-op player, and the void downs him too, so the server runs with one zombie
-// (sv_maxai 1): it downs Alice, and Bob, next to her, revives her before it downs him
+// Both at the spawn point, Bob 40 units east of Alice, looking west and down at where she will lie
+await Promise.all([
+  cmd(alice, "set_player_pos 1200 2034 88"),
+  cmd(bob, "set_player_pos 1240 2034 88").then(() => cmd(bob, "set_player_angle 40 180 0")),
+]);
+// A grenade held past its fuse goes off in the hand
+await alice.keyboard.down("g");
+await alice.waitForTimeout(6000);
+await alice.keyboard.up("g");
+await shot(alice, "revive-2-alice-down");
+await shot(bob, "revive-3-prompt"); // "Hold E to Revive Player"
+await bob.keyboard.down("e");
+await bob.waitForTimeout(1500);
+await shot(bob, "revive-4-reviving");
+await bob.waitForTimeout(5000);
+await bob.keyboard.up("e");
+await shot(alice, "revive-5-alice-up");
+await bob.keyboard.down("Tab");
+await bob.waitForTimeout(400);
+await shot(bob, "revive-5-score");
+await bob.keyboard.up("Tab");
+console.log("state after revive:", await state());
+
 const carol = await open("Carol", 3, "vc1");
 await carol.waitForSelector("#room-running:not([hidden])", { timeout: 15000 });
 await carol.click("#room-join");
-// Alice lies at the spawn point; Bob stands 40 units east of her, looking west and down at her, and holds use for 5
-// seconds. A try made while Alice is still up does nothing
-const tries = Number(process.env.TRIES || 14);
-for (let i = 0; i < tries; i++) {
-  await alice.waitForTimeout(6000);
-  await cmd(alice, "set_player_pos 1200 2034 88");
-  await cmd(bob, "set_player_pos 1240 2034 88");
-  await cmd(bob, "set_player_angle 40 180 0");
-  await bob.waitForTimeout(600);
-  await shot(bob, `revive-3-try${i}-prompt`);
-  await bob.keyboard.down("e");
-  await bob.waitForTimeout(1500);
-  await shot(bob, `revive-4-try${i}-reviving`);
-  await bob.waitForTimeout(3500);
-  await bob.keyboard.up("e");
-  await shot(alice, `revive-5-try${i}-alice`);
-  console.log(`try ${i} done; errors so far: ${errors.length}`);
-}
-console.log("state after revive:", await state());
-
-await carol.waitForTimeout(20000);
+await inGame(carol);
+await carol.waitForTimeout(8000);
 await shot(carol, "revive-6-carol"); // spectating from the map, not outside it
 
-// Now the zombie may down everyone
+// The zombie may take its time
 console.log("waiting for the game over");
 const back = (p) => p.waitForSelector("#lobby:not([hidden]) #host:not([hidden])", { timeout: Number(process.env.OVER_WAIT || 400000) });
 const results = await Promise.allSettled([back(alice), back(bob), back(carol)]);
