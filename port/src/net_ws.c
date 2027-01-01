@@ -91,6 +91,13 @@ void UDP_Listen (qboolean state)
 	(void)state;
 }
 
+// Upstream's LAN co-op rooms hand their socket to the server they start. A browser never starts one
+qboolean UDP_AdoptListener (int socket)
+{
+	(void)socket;
+	return false;
+}
+
 int UDP_OpenSocket (int port)
 {
 	(void)port;
@@ -126,9 +133,9 @@ int UDP_Read (int socket, byte *buf, int len, struct qsockaddr *addr)
 	return ret;
 }
 
-// net_dgrm.c offers upstream's LAN co-op rooms to whoever searches for them. Web builds leave those rooms out
+// net_dgrm.c passes packets for upstream's LAN co-op rooms on to them. Web builds leave those rooms out
 // (MENU_COOPERATIVE in menu_defs.h), and a browser never listens, so there is nothing to answer
-qboolean NET_RoomAnswerQuery (net_landriver_t *driver, int socket, const byte *data, int size, struct qsockaddr *address)
+qboolean NET_RoomHandleListenerPacket (net_landriver_t *driver, int socket, const byte *data, int size, struct qsockaddr *address)
 {
 	(void)driver;
 	(void)socket;

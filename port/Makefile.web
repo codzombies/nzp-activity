@@ -7,8 +7,8 @@
 # It includes upstream's own Makefile.sdl in its web mode (WEB=1), so the source lists, defines, ports and new files
 # upstream adds all come along, with upstream's WebGL renderer, sound, music and main loop. Upstream's own web page
 # plays solo only; these are the differences from its build (its Makefile.web):
-#   - the network driver: upstream leaves UDP out of web builds, so net_dgrm.c comes back, with src/net_ws.c as its
-#     UDP: datagrams over one WebSocket to the bot (see that file)
+#   - the network driver: upstream leaves UDP out of web builds, so net_dgrm.c and net_datagram.c come back, with
+#     src/net_ws.c as their UDP: datagrams over one WebSocket to the bot (see that file)
 #   - the main loop starts through src/web_glue.c, which keeps it running in a hidden tab, and each frame's
 #     music_update passes through there too (see that file)
 #   - the link step makes an ES module for nzportable/web/engine.js, with js/pre.js in it
@@ -26,12 +26,12 @@ include Makefile.sdl
 
 WEB_SOURCES := $(wildcard $(PORT)/src/*.c)
 WEB_OBJECTS := $(patsubst $(PORT)/src/%.c,$(BUILD)/web/%.o,$(WEB_SOURCES))
-DATAGRAM_OBJECT := $(BUILD)/platform/sdl/net_dgrm.o
+DATAGRAM_OBJECTS := $(BUILD)/platform/sdl/net_dgrm.o $(BUILD)/net_datagram.o
 DRIVERS_OBJECT := $(BUILD)/platform/sdl/net_bsd.o
 SYSTEM_OBJECT := $(BUILD)/platform/sdl/sys_sdl.o
 
 # Read by the link recipe in Makefile.sdl, which expands them when it runs
-OBJECTS := $(OBJECTS) $(DATAGRAM_OBJECT) $(WEB_OBJECTS)
+OBJECTS := $(OBJECTS) $(DATAGRAM_OBJECTS) $(WEB_OBJECTS)
 # Optimization for the link step, and room for extra link flags (make WEB_LDFLAGS="-O2 -g" for a debug build)
 WEB_LDFLAGS ?= -O2
 # These come after Makefile.sdl's LDFLAGS on the command line, so they win where both set something
@@ -43,7 +43,7 @@ LDLIBS += \
 	--js-library $(PORT)/js/library_nzpnet.js --pre-js $(PORT)/js/pre.js \
 	$(WEB_LDFLAGS)
 
-$(TARGET): $(DATAGRAM_OBJECT) $(WEB_OBJECTS) $(PORT)/js/library_nzpnet.js $(PORT)/js/pre.js
+$(TARGET): $(DATAGRAM_OBJECTS) $(WEB_OBJECTS) $(PORT)/js/library_nzpnet.js $(PORT)/js/pre.js
 
 # With __EMSCRIPTEN__ set, net_bsd.c lists only the loopback driver. Without it, it lists the datagram driver and the
 # UDP functions too, which net_ws.c provides
